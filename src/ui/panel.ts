@@ -1,0 +1,324 @@
+import type { PlaylistRef } from "../playlists/flatten.js";
+import { normalizePlaylistUri } from "../playlists/uri.js";
+import { formatDuration, type DayBucket } from "../stats/stats.js";
+import type { Settings } from "../settings/settings.js";
+import type { StudyView } from "../app/controller.js";
+import { downloadText } from "./download.js";
+
+export interface PanelController {
+  open(): void;
+  update(view: StudyView): void;
+}
+
+export interface PanelDeps {
+  getView: () => StudyView;
+  save: (input: unknown) => void;
+  toggle: () => void;
+  skip: () => void;
+  reset: () => void;
+  clearSessions: () => void;
+  exportCsv: () => string;
+  exportJson: () => string;
+  loadPlaylists: () => Promise<PlaylistRef[]>;
+}
+
+export function createPanel(deps: PanelDeps): PanelController {
+  let root: HTMLElement | null = null;
+  let weekSignature = "";
+
+  const open = (): void => {
+    if (!Spicetify?.PopupModal) {
+      Spicetify?.showNotification?.("Study Mode is still loading.");
+      return;
+    }
+    root = renderPanel(deps.getView(), {
+      ...deps,
+      onSaved() {
+        if (root) fillSettings(root, deps.getView().settings);
+      },
+    });
+    weekSignature = "";
+    Spicetify.PopupModal.display({ title: "Study Mode", content: root, isLarge: true });
+    void deps.loadPlaylists().then((playlists) => {
+      if (!root?.isConnected) return;
+      fillPlaylists(root, "focusPlaylistUri", playlists);
+      fillPlaylists(root, "breakPlaylistUri", playlists);
+    });
+  };
+
+  return {
+    open,
+    update(view) {
+      if (!root?.isConnected) return;
+      paintLive(root, view);
+      const signature = view.week.map((day) => `${day.date}:${day.focusMs}`).join("|");
+      if (signature !== weekSignature) {
+        weekSignature = signature;
+        const chart = root.querySelector("[data-chart]");
+        if (chart instanceof HTMLElement) paintChart(chart, view.week);
+      }
+    },
+  };
+}
+
+function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void }): HTMLElement {
+  const root = document.createElement("div");
+  root.id = "study-mode-panel";
+
+  const hero = document.createElement("section");
+  hero.innerHTML = `
+    <p class="study-mode-kicker" data-live="phase"></p>
+    <p class="study-mode-clock" data-live="clock"></p>
+    <div class="study-mode-actions">
+      <button type="button" class="study-mode-primary" data-action="toggle"></button>
+      <button type="button" data-action="skip">Skip</button>
+      <button type="button" data-action="reset">Reset</button>
+    </div>
+  `;
+  root.append(hero);
+
+  const stats = document.createElement("section");
+  stats.innerHTML = `
+    <h2>This week</h2>
+    <p><strong data-live="today"></strong> focused today · <strong data-live="streak"></strong> day streak · <span data-live="count"></span> saved</p>
+    <div class="study-mode-chart" data-chart role="img" aria-label="Focus time over the last 7 days"></div>
+    <div class="study-mode-exports">
+      <button type="button" data-action="csv">Export CSV</button>
+      <button type="button" data-action="json">Export JSON</button>
+      <button type="button" data-action="clear">Clear history</button>
+    </div>
+    <p class="study-mode-note">Stats stay in local storage on this device. Nothing is uploaded.</p>
+  `;
+  root.append(stats);
+
+  const form = document.createElement("form");
+  form.innerHTML = `
+    <h2>Settings</h2>
+    <div class="study-mode-grid">
+      ${numberField("focusMinutes", "Focus minutes", 1, 180)}
+      ${numberField("shortBreakMinutes", "Break minutes", 1, 60)}
+      ${numberField("longBreakMinutes", "Long break minutes", 1, 120)}
+      ${numberField("cyclesBeforeLongBreak", "Focus blocks before a long break", 1, 12)}
+    </div>
+    ${playlistFields("focusPlaylistUri", "Focus playlist")}
+    ${playlistFields("breakPlaylistUri", "Break playlist")}
+    <label class="study-mode-check"><input data-field="autoStartNext" type="checkbox"> Auto-start the next block</label>
+    <label class="study-mode-check"><input data-field="volumeDipEnabled" type="checkbox"> Dip the volume when playlists switch</label>
+    <label>Dip level <span data-live="dip"></span>
+      <input data-field="volumeDipRatio" type="range" min="0.1" max="0.8" step="0.05">
+    </label>
+    <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
+    <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
+    <div class="study-mode-actions">
+      <button type="submit" class="study-mode-primary">Save settings</button>
+    </div>
+    <p class="study-mode-error" data-live="error"></p>
+  `;
+  root.append(form);
+
+  fillSettings(root, view.settings);
+  paintLive(root, view);
+  paintChart(root.querySelector("[data-chart]") as HTMLElement, view.week);
+
+  hero.querySelector("[data-action='toggle']")?.addEventListener("click", () => deps.toggle());
+  hero.querySelector("[data-action='skip']")?.addEventListener("click", () => deps.skip());
+  hero.querySelector("[data-action='reset']")?.addEventListener("click", () => deps.reset());
+  stats.querySelector("[data-action='csv']")?.addEventListener("click", () => {
+    downloadText("study-mode-sessions.csv", deps.exportCsv(), "text/csv");
+  });
+  stats.querySelector("[data-action='json']")?.addEventListener("click", () => {
+    downloadText("study-mode-sessions.json", deps.exportJson(), "application/json");
+  });
+  stats.querySelector("[data-action='clear']")?.addEventListener("click", () => {
+    if (window.confirm("Delete all saved focus sessions on this device?")) deps.clearSessions();
+  });
+
+  const ratio = form.querySelector("[data-field='volumeDipRatio']");
+  ratio?.addEventListener("input", () => paintDip(root));
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const error = root.querySelector("[data-live='error']");
+    const collected = collectSettings(root);
+    if (!collected.ok) {
+      if (error) {
+        error.textContent = collected.message;
+        error.classList.remove("study-mode-saved");
+      }
+      return;
+    }
+    deps.save(collected.value);
+    if (error) {
+      error.textContent = "Saved.";
+      error.classList.add("study-mode-saved");
+    }
+    deps.onSaved();
+  });
+
+  for (const name of ["focusPlaylistUri", "breakPlaylistUri"]) {
+    const select = root.querySelector(`[data-field='${name}-select']`);
+    select?.addEventListener("change", () => {
+      const input = field(root, name);
+      if (select instanceof HTMLSelectElement && input instanceof HTMLInputElement && select.value) {
+        input.value = select.value;
+      }
+    });
+  }
+
+  return root;
+}
+
+function paintLive(root: HTMLElement, view: StudyView): void {
+  setText(root, "phase", view.timer.phaseLabel);
+  setText(root, "clock", view.timer.timeLabel);
+  setText(root, "today", view.todayLabel);
+  setText(root, "streak", String(view.streak));
+  setText(root, "count", `${view.sessionCount} session${view.sessionCount === 1 ? "" : "s"}`);
+  const toggle = root.querySelector("[data-action='toggle']");
+  if (toggle) toggle.textContent = view.timer.primaryLabel;
+  paintDip(root);
+}
+
+function paintDip(root: HTMLElement): void {
+  const input = field(root, "volumeDipRatio");
+  const label = root.querySelector("[data-live='dip']");
+  if (input instanceof HTMLInputElement && label) {
+    label.textContent = `${Math.round(Number(input.value) * 100)}%`;
+  }
+}
+
+function paintChart(host: HTMLElement, week: readonly DayBucket[]): void {
+  host.replaceChildren();
+  const max = Math.max(...week.map((day) => day.focusMs), 1);
+  for (const day of week) {
+    const column = document.createElement("div");
+    column.className = "study-mode-col";
+    const track = document.createElement("div");
+    track.className = "study-mode-bar-track";
+    const bar = document.createElement("div");
+    bar.className = "study-mode-bar";
+    bar.style.height = day.focusMs === 0 ? "0%" : `${Math.max(8, Math.round((day.focusMs / max) * 100))}%`;
+    bar.title = `${day.date}: ${formatDuration(day.focusMs)}`;
+    track.append(bar);
+    const label = document.createElement("span");
+    label.textContent = day.label;
+    column.append(track, label);
+    host.append(column);
+  }
+}
+
+function fillSettings(root: HTMLElement, settings: Settings): void {
+  setValue(root, "focusMinutes", String(settings.focusMinutes));
+  setValue(root, "shortBreakMinutes", String(settings.shortBreakMinutes));
+  setValue(root, "longBreakMinutes", String(settings.longBreakMinutes));
+  setValue(root, "cyclesBeforeLongBreak", String(settings.cyclesBeforeLongBreak));
+  setValue(root, "focusPlaylistUri", settings.focusPlaylistUri);
+  setValue(root, "breakPlaylistUri", settings.breakPlaylistUri);
+  setValue(root, "volumeDipRatio", String(settings.volumeDipRatio));
+  setChecked(root, "autoStartNext", settings.autoStartNext);
+  setChecked(root, "volumeDipEnabled", settings.volumeDipEnabled);
+  setChecked(root, "desktopNotifications", settings.desktopNotifications);
+  setChecked(root, "chime", settings.chime);
+  paintDip(root);
+}
+
+function fillPlaylists(root: HTMLElement, name: string, playlists: readonly PlaylistRef[]): void {
+  const select = root.querySelector(`[data-field='${name}-select']`);
+  if (!(select instanceof HTMLSelectElement)) return;
+  const current = field(root, name);
+  const currentValue = current instanceof HTMLInputElement ? current.value.trim() : "";
+  select.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = playlists.length ? "Choose a playlist" : "No playlists found — paste a URI";
+  select.append(placeholder);
+  for (const playlist of playlists) {
+    const option = document.createElement("option");
+    option.value = playlist.uri;
+    option.textContent = playlist.name;
+    select.append(option);
+  }
+  if (currentValue && !playlists.some((playlist) => playlist.uri === currentValue)) {
+    const custom = document.createElement("option");
+    custom.value = currentValue;
+    custom.textContent = "Custom URI";
+    select.append(custom);
+  }
+  select.value = currentValue && Array.from(select.options).some((option) => option.value === currentValue) ? currentValue : "";
+}
+
+function collectSettings(root: HTMLElement): { ok: true; value: Partial<Settings> } | { ok: false; message: string } {
+  const focusPlaylistUri = readPlaylist(root, "focusPlaylistUri");
+  const breakPlaylistUri = readPlaylist(root, "breakPlaylistUri");
+  if (focusPlaylistUri == null || breakPlaylistUri == null) {
+    return {
+      ok: false,
+      message: "Use a Spotify playlist link or a spotify:playlist: URI. Track and album links are not playlists.",
+    };
+  }
+  return {
+    ok: true,
+    value: {
+      focusMinutes: readNumber(root, "focusMinutes"),
+      shortBreakMinutes: readNumber(root, "shortBreakMinutes"),
+      longBreakMinutes: readNumber(root, "longBreakMinutes"),
+      cyclesBeforeLongBreak: readNumber(root, "cyclesBeforeLongBreak"),
+      focusPlaylistUri,
+      breakPlaylistUri,
+      autoStartNext: readChecked(root, "autoStartNext"),
+      volumeDipEnabled: readChecked(root, "volumeDipEnabled"),
+      volumeDipRatio: readNumber(root, "volumeDipRatio"),
+      desktopNotifications: readChecked(root, "desktopNotifications"),
+      chime: readChecked(root, "chime"),
+    },
+  };
+}
+
+function readPlaylist(root: HTMLElement, name: string): string | null {
+  const input = field(root, name);
+  if (!(input instanceof HTMLInputElement)) return "";
+  return normalizePlaylistUri(input.value);
+}
+
+function readNumber(root: HTMLElement, name: string): number {
+  const input = field(root, name);
+  if (!(input instanceof HTMLInputElement)) return Number.NaN;
+  return Number(input.value);
+}
+
+function readChecked(root: HTMLElement, name: string): boolean {
+  const input = field(root, name);
+  return input instanceof HTMLInputElement && input.checked;
+}
+
+function field(root: ParentNode, name: string): Element | null {
+  return root.querySelector(`[data-field='${name}']`);
+}
+
+function setText(root: ParentNode, name: string, text: string): void {
+  const node = root.querySelector(`[data-live='${name}']`);
+  if (node) node.textContent = text;
+}
+
+function setValue(root: ParentNode, name: string, value: string): void {
+  const input = field(root, name);
+  if (input instanceof HTMLInputElement) input.value = value;
+}
+
+function setChecked(root: ParentNode, name: string, checked: boolean): void {
+  const input = field(root, name);
+  if (input instanceof HTMLInputElement) input.checked = checked;
+}
+
+function numberField(name: string, label: string, min: number, max: number): string {
+  return `<label>${label}<input data-field="${name}" type="number" min="${min}" max="${max}" step="1" required></label>`;
+}
+
+function playlistFields(name: string, label: string): string {
+  return `
+    <label>${label}
+      <select data-field="${name}-select"></select>
+      <input data-field="${name}" type="text" placeholder="spotify:playlist:… or https://open.spotify.com/playlist/…" spellcheck="false">
+    </label>
+  `;
+}

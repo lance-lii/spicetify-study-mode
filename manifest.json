@@ -1,0 +1,14 @@
+{
+  "name": "Study Mode",
+  "description": "Pomodoro timer inside Spotify. Focus blocks play a focus playlist, breaks switch to a hype playlist, and your focus hours stay on this device.",
+  "preview": "assets/preview.png",
+  "main": "dist/study-mode.js",
+  "readme": "README.md",
+  "authors": [
+    {
+      "name": "Lance Li",
+      "url": "https://github.com/lance-lii"
+    }
+  ],
+  "tags": ["productivity", "timer", "pomodoro", "focus"]
+}
