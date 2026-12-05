@@ -1,0 +1,28 @@
+{
+  "name": "spicetify-study-mode",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pomodoro study timer for Spotify. A Spicetify extension that switches between a focus playlist and a break playlist.",
+  "license": "MIT",
+  "author": "Lance Li <lancedezhili@gmail.com>",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --watch",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "esbuild": "^0.25.5",
+    "eslint": "^9.28.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.33.1",
+    "vitest": "^3.2.1"
+  }
+}
