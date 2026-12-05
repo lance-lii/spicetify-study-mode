@@ -3,7 +3,7 @@ import { ICONS } from "../ui/icons.js";
 import { findLyricsHost } from "./host.js";
 
 export interface LyricsOverlay {
-  update(view: TimerView): void;
+  update(view: TimerView, flags?: { recording?: boolean }): void;
   destroy(): void;
 }
 
@@ -27,7 +27,11 @@ export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): Ly
   phase.className = "study-mode-phase";
   const readout = doc.createElement("span");
   readout.className = "study-mode-readout";
-  toggle.append(icon, phase, readout);
+  const recording = doc.createElement("span");
+  recording.className = "study-mode-rec";
+  recording.hidden = true;
+  recording.textContent = "REC";
+  toggle.append(icon, phase, readout, recording);
   badge.append(
     toggle,
     iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip),
@@ -37,8 +41,11 @@ export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): Ly
   let anchored: HTMLElement | null = null;
 
   return {
-    update(view) {
+    update(view, flags) {
       const host = findLyricsHost(doc);
+      const isRecording = flags?.recording === true;
+      recording.hidden = !isRecording;
+      badge.classList.toggle("is-recording", isRecording);
       if (!host) {
         badge.hidden = true;
         badge.dataset.surface = "none";

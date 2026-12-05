@@ -9,7 +9,7 @@ export interface ClusterHandlers {
 }
 
 export interface TimerCluster {
-  update(view: TimerView): void;
+  update(view: TimerView, flags?: { recording?: boolean }): void;
   destroy(): void;
 }
 
@@ -34,7 +34,11 @@ export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): Tim
   phase.className = "study-mode-phase";
   const readout = doc.createElement("span");
   readout.className = "study-mode-readout";
-  toggle.append(icon, phase, readout);
+  const recording = doc.createElement("span");
+  recording.className = "study-mode-rec";
+  recording.hidden = true;
+  recording.textContent = "REC";
+  toggle.append(icon, phase, readout, recording);
 
   const skip = iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
   const reset = iconButton(doc, "Reset the timer", ICONS.reset, handlers.onReset);
@@ -84,9 +88,12 @@ export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): Tim
   mountTopbar(handlers.onOpen);
 
   return {
-    update(view) {
+    update(view, flags) {
       watch();
       attach();
+      const isRecording = flags?.recording === true;
+      recording.hidden = !isRecording;
+      cluster.classList.toggle("is-recording", isRecording);
       cluster.dataset.phase = view.phase;
       cluster.dataset.status = view.status;
       cluster.classList.toggle("is-running", view.status === "running");

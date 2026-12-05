@@ -18,6 +18,7 @@ Study Mode is a [Spicetify](https://spicetify.app) extension for Spicetify CLI 2
 - The same badge floats on the lyrics view: Spotify's lyrics page and cinema view, and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) including its cinema and fullscreen layouts. It hides when those views are not open.
 - Colors follow the song. Spicy Lyrics' cover-color layer is used when it is on screen; otherwise the palette comes from the album art. Text stays light or dark so it stays readable. Turn this off to keep the static theme.
 - Settings for durations, both playlists (pick from your library or paste a URI), auto-start, a short volume dip on playlist changes, desktop notifications, a chime, and adaptive colors.
+- Optional webcam timelapse, off by default. While a focus block is running it grabs a small frame every few seconds, then saves a video file on your computer. Nothing is uploaded.
 - Stats stored in `localStorage`: today's focus time, a daily streak, and a weekly bar chart. Export CSV or JSON, or clear the history.
 - The timer survives a reload. If Spotify was closed past the next block, that missed time is not counted as focus.
 
@@ -86,6 +87,11 @@ A block that was actually running is still counted if it ends while Spotify is c
 | Desktop notification | on | Ask the OS to show a notification in addition to Spotify's own bubble |
 | Chime | on | Play a short tone generated in the client. No audio file is downloaded |
 | Match colors to the current song | on | Tint the player bar, the settings panel, and the lyrics badge from the song. Off leaves the static theme |
+| Record a webcam timelapse | off | Capture frames only while a focus block is running. Pause closes the camera and keeps the frames. Skip and reset end the recording |
+| Seconds between frames | 10 | How often a frame is taken (2–120) |
+| Video frames per second | 12 | Playback speed of the saved file |
+| Target length in seconds | 0 | 0 keeps every frame. A larger number shortens the video by sampling frames |
+| Stamp focus time / date / block | on | Optional text burned into the video |
 
 Stats and settings are stored under `study-mode:*` keys in Spicetify's local storage. Export from the panel writes a CSV or JSON file on your computer.
 
@@ -109,6 +115,28 @@ Color order when adaptive colors are on:
 
 Spicy's canvas, shader, and background-video frames are not sampled. When that style is on and the cover-color variables are absent, the timer uses the album art instead of the pixels in the video. If no color can be read, the static theme stays. Changes ease over about half a second on song change.
 
+## Timelapse and the camera
+
+The timelapse is off until you turn it on in Study Mode settings and press **Save settings**. Frames are JPEGs kept in memory (at most 720 frames or about 48 MB, scaled down to 640×360). They are not written to disk until you press **Save timelapse**, and they are never sent to a server.
+
+The camera opens only while a focus block is running. Pause, a break, and closing the preview all stop the tracks, so the camera light should go out. A red **REC** mark shows on the timer while a frame is being captured. Skip and reset end that recording and build the video if there are at least two frames. **Save timelapse** does the same and downloads a `.webm` file (or `.mp4` when this Spotify build's recorder supports it).
+
+**Test camera** opens a live preview or a specific error. It does not record.
+
+### macOS
+
+Spotify is a signed Chromium app. macOS will only show a camera prompt, and will only list Spotify under **System Settings → Privacy & Security → Camera**, if that Spotify build includes the camera entitlement (`com.apple.security.device.camera`). Study Mode cannot add an entitlement.
+
+1. Open Study Mode settings and click **Test camera**.
+2. If macOS asks, allow Spotify.
+3. If the panel says the camera was blocked (`NotAllowedError`):
+   - Open **System Settings → Privacy & Security → Camera**.
+   - If **Spotify** is in the list, turn it on, quit Spotify, open it again, and click **Test camera**.
+   - If **Spotify** is not in the list, this install cannot use the camera. Leave the timelapse off. The study timer still runs. Do not re-sign Spotify to force the entitlement; that breaks its signature and updates.
+4. A missing camera is `NotFoundError`. A camera used by another app is `NotReadableError` ("Camera is busy"). If the panel says the camera API is unavailable, this Spotify window does not expose `getUserMedia`.
+
+On Windows, allow desktop camera access for Spotify under **Settings → Privacy & security → Camera**. On Linux, accept the portal prompt for Spotify if one appears.
+
 ## Develop
 
 Node.js 20 or newer.
@@ -131,6 +159,7 @@ src/stats/       today, streak, week, CSV and JSON
 src/playback/    when to switch or resume a playlist
 src/theme/       palette choice and contrast
 src/lyrics/      which lyrics view is open, and the badge
+src/timelapse/   when to capture, the frame budget, overlay text, and the video plan
 src/app/         wires the timer to playback, storage, and notifications
 src/ui/          player-bar cluster and settings panel
 src/platform/    Spicetify adapters, including color extraction

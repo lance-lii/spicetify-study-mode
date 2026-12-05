@@ -280,6 +280,33 @@ html[data-study-theme] #study-mode-cluster {
 #study-mode-lyrics svg {
   display: block;
 }
+.study-mode-rec {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: #e91429;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.study-mode-rec[hidden] {
+  display: none;
+}
+#study-mode-panel video[data-camera-preview] {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  margin: 8px 0 4px;
+  border-radius: 12px;
+  background: #000;
+  object-fit: cover;
+}
+#study-mode-panel video[data-camera-preview][hidden] {
+  display: none;
+}
 `;
 
 export function injectStyles(doc: Document = document): void {

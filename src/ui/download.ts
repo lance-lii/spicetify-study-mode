@@ -1,5 +1,4 @@
-export function downloadText(filename: string, contents: string, mime: string): void {
-  const blob = new Blob([contents], { type: mime });
+export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -8,4 +7,8 @@ export function downloadText(filename: string, contents: string, mime: string): 
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+}
+
+export function downloadText(filename: string, contents: string, mime: string): void {
+  downloadBlob(filename, new Blob([contents], { type: mime }));
 }

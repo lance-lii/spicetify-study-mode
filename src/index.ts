@@ -6,6 +6,7 @@ import { createSpicetifyStore } from "./platform/store.js";
 import { mountLyricsOverlay } from "./lyrics/overlay.js";
 import { createThemeSync } from "./platform/theme.js";
 import { mountTimerCluster } from "./ui/cluster.js";
+import { createTimelapse } from "./platform/timelapse.js";
 import { createPanel } from "./ui/panel.js";
 import { injectStyles } from "./ui/styles.js";
 
@@ -36,6 +37,12 @@ function start(): void {
     delay: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
   });
 
+  const timelapse = createTimelapse(document);
+  const endTimelapse = (): void => {
+    void timelapse.finish(controller.getSettings()).catch((error: unknown) => {
+      console.error("[study-mode] timelapse", error);
+    });
+  };
   const panel = createPanel({
     getView: () => controller.view(),
     save: (input) => {
@@ -48,10 +55,12 @@ function start(): void {
     },
     skip: () => {
       controller.skip();
+      endTimelapse();
       render();
     },
     reset: () => {
       controller.reset();
+      endTimelapse();
       render();
     },
     clearSessions: () => {
@@ -61,6 +70,12 @@ function start(): void {
     exportCsv: () => controller.exportCsv(),
     exportJson: () => controller.exportJson(),
     loadPlaylists: fetchUserPlaylists,
+    timelapseStatus: () => timelapse.status(),
+    testCamera: (video) => timelapse.testCamera(video),
+    stopCameraPreview: () => timelapse.stopPreview(),
+    saveTimelapse: () => {
+      void timelapse.save(controller.getSettings());
+    },
   });
 
   const theme = createThemeSync(document);
@@ -71,10 +86,12 @@ function start(): void {
     },
     onSkip: () => {
       controller.skip();
+      endTimelapse();
       render();
     },
     onReset: () => {
       controller.reset();
+      endTimelapse();
       render();
     },
     onOpen: () => {
@@ -87,10 +104,17 @@ function start(): void {
 
   const render = (): void => {
     const view = controller.view();
-    cluster.update(view.timer);
-    lyrics.update(view.timer);
+    const settings = controller.getSettings();
+    try {
+      timelapse.sync(controller.getState(), settings, Date.now());
+    } catch (error) {
+      console.error("[study-mode] timelapse", error);
+    }
+    const recording = timelapse.isRecording();
+    cluster.update(view.timer, { recording });
+    lyrics.update(view.timer, { recording });
     panel.update(view);
-    theme.sync(controller.getSettings().adaptiveColors);
+    theme.sync(settings.adaptiveColors);
   };
 
   try {

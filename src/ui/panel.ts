@@ -3,6 +3,9 @@ import { normalizePlaylistUri } from "../playlists/uri.js";
 import { formatDuration, type DayBucket } from "../stats/stats.js";
 import type { Settings } from "../settings/settings.js";
 import type { StudyView } from "../app/controller.js";
+import { timelapseStatusText } from "../timelapse/errors.js";
+import type { TimelapseStatus } from "../platform/timelapse.js";
+import type { CameraFailure } from "../timelapse/errors.js";
 import { downloadText } from "./download.js";
 
 export interface PanelController {
@@ -20,6 +23,10 @@ export interface PanelDeps {
   exportCsv: () => string;
   exportJson: () => string;
   loadPlaylists: () => Promise<PlaylistRef[]>;
+  timelapseStatus: () => TimelapseStatus;
+  testCamera: (video: HTMLVideoElement) => Promise<{ ok: true } | { ok: false; error: CameraFailure }>;
+  stopCameraPreview: () => void;
+  saveTimelapse: () => void;
 }
 
 export function createPanel(deps: PanelDeps): PanelController {
@@ -50,7 +57,7 @@ export function createPanel(deps: PanelDeps): PanelController {
     open,
     update(view) {
       if (!root?.isConnected) return;
-      paintLive(root, view);
+      paintLive(root, view, deps);
       const signature = view.week.map((day) => `${day.date}:${day.focusMs}`).join("|");
       if (signature !== weekSignature) {
         weekSignature = signature;
@@ -110,6 +117,24 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
     <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
     <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
     <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
+    <h2>Timelapse</h2>
+    <p class="study-mode-note">Off unless you turn it on. Frames stay in memory on this computer and are never uploaded. The camera closes whenever a focus block is not running.</p>
+    <label class="study-mode-check"><input data-field="timelapseEnabled" type="checkbox"> Record a webcam timelapse during focus</label>
+    <div class="study-mode-grid">
+      ${numberField("timelapseIntervalSec", "Seconds between frames", 2, 120)}
+      ${numberField("timelapseFps", "Video frames per second", 1, 30)}
+      ${numberField("timelapseTargetSec", "Target length in seconds (0 keeps every frame)", 0, 180)}
+    </div>
+    <label class="study-mode-check"><input data-field="timelapseOverlayTime" type="checkbox"> Stamp focus time on each frame</label>
+    <label class="study-mode-check"><input data-field="timelapseOverlayDate" type="checkbox"> Stamp the date</label>
+    <label class="study-mode-check"><input data-field="timelapseOverlayBlocks" type="checkbox"> Stamp the block number</label>
+    <div class="study-mode-actions">
+      <button type="button" data-action="test-camera">Test camera</button>
+      <button type="button" data-action="stop-camera">Stop preview</button>
+      <button type="button" data-action="save-timelapse">Save timelapse</button>
+    </div>
+    <video data-camera-preview playsinline muted autoplay hidden></video>
+    <p class="study-mode-note" data-live="camera"></p>
     <div class="study-mode-actions">
       <button type="submit" class="study-mode-primary">Save settings</button>
     </div>
@@ -118,7 +143,7 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
   root.append(form);
 
   fillSettings(root, view.settings);
-  paintLive(root, view);
+  paintLive(root, view, deps);
   paintChart(root.querySelector("[data-chart]") as HTMLElement, view.week);
 
   hero.querySelector("[data-action='toggle']")?.addEventListener("click", () => deps.toggle());
@@ -136,6 +161,35 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
 
   const ratio = form.querySelector("[data-field='volumeDipRatio']");
   ratio?.addEventListener("input", () => paintDip(root));
+
+  form.querySelector("[data-action='test-camera']")?.addEventListener("click", () => {
+    const video = root.querySelector("[data-camera-preview]");
+    const message = root.querySelector("[data-live='camera']");
+    if (!(video instanceof HTMLVideoElement)) return;
+    if (message) message.textContent = "Opening the camera…";
+    void deps.testCamera(video).then((result) => {
+      if (!root.isConnected) {
+        deps.stopCameraPreview();
+        return;
+      }
+      video.hidden = !result.ok;
+      if (message) {
+        message.textContent = result.ok ? "Live preview. Stop preview when you are done. This does not record." : `${result.error.title}. ${result.error.body}`;
+      }
+    });
+  });
+  form.querySelector("[data-action='stop-camera']")?.addEventListener("click", () => {
+    deps.stopCameraPreview();
+    const video = root.querySelector("[data-camera-preview]");
+    if (video instanceof HTMLVideoElement) video.hidden = true;
+    const message = root.querySelector("[data-live='camera']");
+    if (message) message.textContent = "Preview stopped. The camera is closed.";
+  });
+  form.querySelector("[data-action='save-timelapse']")?.addEventListener("click", () => {
+    const message = root.querySelector("[data-live='camera']");
+    if (message) message.textContent = "Building the video…";
+    void deps.saveTimelapse();
+  });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -169,7 +223,7 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
   return root;
 }
 
-function paintLive(root: HTMLElement, view: StudyView): void {
+function paintLive(root: HTMLElement, view: StudyView, deps: PanelDeps): void {
   setText(root, "phase", view.timer.phaseLabel);
   setText(root, "clock", view.timer.timeLabel);
   setText(root, "today", view.todayLabel);
@@ -177,6 +231,22 @@ function paintLive(root: HTMLElement, view: StudyView): void {
   setText(root, "count", `${view.sessionCount} session${view.sessionCount === 1 ? "" : "s"}`);
   const toggle = root.querySelector("[data-action='toggle']");
   if (toggle) toggle.textContent = view.timer.primaryLabel;
+  const status = deps.timelapseStatus();
+  const camera = root.querySelector("[data-live='camera']");
+  const previewOpen = root.querySelector("[data-camera-preview]");
+  const showingPreview = previewOpen instanceof HTMLVideoElement && previewOpen.srcObject != null;
+  if (camera && !showingPreview) {
+    camera.textContent = status.error
+      ? `${status.error.title}. ${status.error.body}`
+      : timelapseStatusText({
+          enabled: view.settings.timelapseEnabled,
+          recording: status.recording,
+          frames: status.frames,
+          full: status.full,
+          ready: status.ready,
+          errorTitle: null,
+        });
+  }
   paintDip(root);
 }
 
@@ -221,6 +291,13 @@ function fillSettings(root: HTMLElement, settings: Settings): void {
   setChecked(root, "desktopNotifications", settings.desktopNotifications);
   setChecked(root, "chime", settings.chime);
   setChecked(root, "adaptiveColors", settings.adaptiveColors);
+  setValue(root, "timelapseIntervalSec", String(settings.timelapseIntervalSec));
+  setValue(root, "timelapseFps", String(settings.timelapseFps));
+  setValue(root, "timelapseTargetSec", String(settings.timelapseTargetSec));
+  setChecked(root, "timelapseEnabled", settings.timelapseEnabled);
+  setChecked(root, "timelapseOverlayTime", settings.timelapseOverlayTime);
+  setChecked(root, "timelapseOverlayDate", settings.timelapseOverlayDate);
+  setChecked(root, "timelapseOverlayBlocks", settings.timelapseOverlayBlocks);
   paintDip(root);
 }
 
@@ -273,6 +350,13 @@ function collectSettings(root: HTMLElement): { ok: true; value: Partial<Settings
       desktopNotifications: readChecked(root, "desktopNotifications"),
       chime: readChecked(root, "chime"),
       adaptiveColors: readChecked(root, "adaptiveColors"),
+      timelapseEnabled: readChecked(root, "timelapseEnabled"),
+      timelapseIntervalSec: readNumber(root, "timelapseIntervalSec"),
+      timelapseFps: readNumber(root, "timelapseFps"),
+      timelapseTargetSec: readNumber(root, "timelapseTargetSec"),
+      timelapseOverlayTime: readChecked(root, "timelapseOverlayTime"),
+      timelapseOverlayDate: readChecked(root, "timelapseOverlayDate"),
+      timelapseOverlayBlocks: readChecked(root, "timelapseOverlayBlocks"),
     },
   };
 }
