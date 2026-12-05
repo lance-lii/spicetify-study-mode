@@ -1,3 +1,4 @@
+import { clampTimerScale, parseTimerSizeMode, type TimerSizeMode } from "../layout/size.js";
 import type { TimerConfig } from "../timer/machine.js";
 import { normalizePlaylistUri } from "../playlists/uri.js";
 
@@ -28,6 +29,9 @@ export interface Settings {
   timelapseOverlayTime: boolean;
   timelapseOverlayDate: boolean;
   timelapseOverlayBlocks: boolean;
+  timerSizeMode: TimerSizeMode;
+  /** Used when the mode is custom, and remembered when a preset is chosen. */
+  timerScale: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -51,6 +55,8 @@ export const DEFAULT_SETTINGS: Settings = {
   timelapseOverlayTime: true,
   timelapseOverlayDate: true,
   timelapseOverlayBlocks: true,
+  timerSizeMode: "normal",
+  timerScale: 1,
 };
 
 export function sanitizeSettings(input: unknown): Settings {
@@ -81,6 +87,14 @@ export function sanitizeSettings(input: unknown): Settings {
     timelapseOverlayTime: readBoolean(source.timelapseOverlayTime, DEFAULT_SETTINGS.timelapseOverlayTime),
     timelapseOverlayDate: readBoolean(source.timelapseOverlayDate, DEFAULT_SETTINGS.timelapseOverlayDate),
     timelapseOverlayBlocks: readBoolean(source.timelapseOverlayBlocks, DEFAULT_SETTINGS.timelapseOverlayBlocks),
+    timerSizeMode: parseTimerSizeMode(source.timerSizeMode),
+    timerScale: clampTimerScale(
+      typeof source.timerScale === "number"
+        ? source.timerScale
+        : typeof source.timerScale === "string"
+          ? Number(source.timerScale)
+          : DEFAULT_SETTINGS.timerScale,
+    ),
   };
 }
 

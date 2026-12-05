@@ -15,6 +15,7 @@ Study Mode is a [Spicetify](https://spicetify.app) extension for Spicetify CLI 2
 - Focus, short break, and long break blocks. Defaults are 25, 5, and 15 minutes, with a long break every 4 focus blocks.
 - Plays your focus playlist during focus and your break playlist during breaks. Each playlist resumes near where it left off when Spotify allows it.
 - Compact controls in the player bar: start, pause, skip, and reset, plus the time remaining. A top-bar button opens the full panel.
+- Timer size: compact, normal, large, a custom scale (slider or drag the lyrics badge handle), or fit-to-container. The choice is saved. A focus screen shows a large countdown, with Esc to leave and an optional document full screen.
 - The same badge floats on the lyrics view: Spotify's lyrics page and cinema view, and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) including its cinema and fullscreen layouts. It hides when those views are not open.
 - Colors follow the song. Spicy Lyrics' cover-color layer is used when it is on screen; otherwise the palette comes from the album art. Text stays light or dark so it stays readable. Turn this off to keep the static theme.
 - Settings for durations, both playlists (pick from your library or paste a URI), auto-start, a short volume dip on playlist changes, desktop notifications, a chime, and adaptive colors.
@@ -68,6 +69,7 @@ spicetify apply
 5. Skip ends the block early. A skipped focus block is not added to your stats. Reset returns to an idle focus block and pauses playback if the timer was running. Reset does not delete history.
 6. When a focus block finishes, Study Mode logs it, chimes, and switches to the break playlist. After the configured number of focus blocks, the next break is the long one. Then the set starts over.
 7. Open lyrics (Spotify's lyrics button, or Spicy Lyrics) and the same countdown sits over that view. Start, pause, skip, and reset work from the badge. Close the lyrics view and the badge goes away; the player-bar timer stays.
+8. Change **Timer size** in settings. Drag the handle on the right of the lyrics badge (or press Left and Right while it is focused) to set a custom scale. Choose **Fit to container** to grow the timer to the lyrics view or the panel. The expand icon on the timer opens the focus screen: a large countdown using the song colors. **Full screen** asks the window to take the display. Esc, or **Exit**, leaves the focus screen.
 
 If auto-start is off, the next block waits at full length until you press Start. The previous playlist keeps playing until you do.
 
@@ -86,7 +88,9 @@ A block that was actually running is still counted if it ends while Spotify is c
 | Dip the volume | off | Briefly lower the volume while the playlist changes, then restore it |
 | Desktop notification | on | Ask the OS to show a notification in addition to Spotify's own bubble |
 | Chime | on | Play a short tone generated in the client. No audio file is downloaded |
-| Match colors to the current song | on | Tint the player bar, the settings panel, and the lyrics badge from the song. Off leaves the static theme |
+| Match colors to the current song | on | Tint the player bar, the settings panel, the lyrics badge, and the focus screen from the song. Off leaves the static theme |
+| Timer size | Normal | Compact, normal, large, custom, or fit. Fit scales the timer to the player bar, lyrics view, or settings panel |
+| Custom scale | 100% | 70% to 240%. Drag the handle on the lyrics badge, use the slider, or the arrow keys on that handle |
 | Record a webcam timelapse | off | Capture frames only while a focus block is running. Pause closes the camera and keeps the frames. Skip and reset end the recording |
 | Seconds between frames | 10 | How often a frame is taken (2–120) |
 | Video frames per second | 12 | Playback speed of the saved file |
@@ -119,7 +123,7 @@ Spicy's canvas, shader, and background-video frames are not sampled. When that s
 
 The timelapse is off until you turn it on in Study Mode settings and press **Save settings**. Frames are JPEGs kept in memory (at most 720 frames or about 48 MB, scaled down to 640×360). They are not written to disk until you press **Save timelapse**, and they are never sent to a server.
 
-The camera opens only while a focus block is running. Pause, a break, and closing the preview all stop the tracks, so the camera light should go out. A red **REC** mark shows on the timer while a frame is being captured. Skip and reset end that recording and build the video if there are at least two frames. **Save timelapse** does the same and downloads a `.webm` file (or `.mp4` when this Spotify build's recorder supports it).
+The camera opens only while a focus block is running. Pause, a break, and closing the preview all stop the tracks, so the camera light should go out. A red **REC** mark shows on the player bar, the lyrics badge, and the focus screen while a frame is being captured. It scales with the timer. Skip and reset end that recording and build the video if there are at least two frames. **Save timelapse** does the same and downloads a `.webm` file (or `.mp4` when this Spotify build's recorder supports it).
 
 **Test camera** opens a live preview or a specific error. It does not record.
 
@@ -159,6 +163,7 @@ src/stats/       today, streak, week, CSV and JSON
 src/playback/    when to switch or resume a playlist
 src/theme/       palette choice and contrast
 src/lyrics/      which lyrics view is open, and the badge
+src/layout/      timer scale, fit, and drag math
 src/timelapse/   when to capture, the frame budget, overlay text, and the video plan
 src/app/         wires the timer to playback, storage, and notifications
 src/ui/          player-bar cluster and settings panel

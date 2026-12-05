@@ -1,3 +1,4 @@
+import { PRESET_SCALE, parseTimerSizeMode, resolveTimerScale, TIMER_NATURAL_SIZE, clampTimerScale } from "../layout/size.js";
 import type { PlaylistRef } from "../playlists/flatten.js";
 import { normalizePlaylistUri } from "../playlists/uri.js";
 import { formatDuration, type DayBucket } from "../stats/stats.js";
@@ -27,6 +28,8 @@ export interface PanelDeps {
   testCamera: (video: HTMLVideoElement) => Promise<{ ok: true } | { ok: false; error: CameraFailure }>;
   stopCameraPreview: () => void;
   saveTimelapse: () => void;
+  setTimerSize: (mode: string, scale: number) => void;
+  openFocus: () => void;
 }
 
 export function createPanel(deps: PanelDeps): PanelController {
@@ -117,6 +120,21 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
     <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
     <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
     <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
+    <label>Timer size
+      <select data-field="timerSizeMode">
+        <option value="compact">Compact</option>
+        <option value="normal">Normal</option>
+        <option value="large">Large</option>
+        <option value="custom">Custom</option>
+        <option value="fit">Fit to container</option>
+      </select>
+    </label>
+    <label>Custom scale <span data-live="scale"></span>
+      <input data-field="timerScale" type="range" min="0.7" max="2.4" step="0.05" aria-label="Timer scale">
+    </label>
+    <div class="study-mode-actions">
+      <button type="button" data-action="focus-screen">Open focus screen</button>
+    </div>
     <h2>Timelapse</h2>
     <p class="study-mode-note">Off unless you turn it on. Frames stay in memory on this computer and are never uploaded. The camera closes whenever a focus block is not running.</p>
     <label class="study-mode-check"><input data-field="timelapseEnabled" type="checkbox"> Record a webcam timelapse during focus</label>
@@ -190,6 +208,16 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
     if (message) message.textContent = "Building the video…";
     void deps.saveTimelapse();
   });
+  form.querySelector("[data-field='timerSizeMode']")?.addEventListener("change", () => {
+    const mode = parseTimerSizeMode(readValue(root, "timerSizeMode"));
+    const scale =
+      mode === "compact" || mode === "normal" || mode === "large" ? PRESET_SCALE[mode] : readNumber(root, "timerScale");
+    deps.setTimerSize(mode, scale);
+  });
+  form.querySelector("[data-field='timerScale']")?.addEventListener("input", () => {
+    deps.setTimerSize("custom", clampTimerScale(readNumber(root, "timerScale")));
+  });
+  form.querySelector("[data-action='focus-screen']")?.addEventListener("click", () => deps.openFocus());
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -224,6 +252,24 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
 }
 
 function paintLive(root: HTMLElement, view: StudyView, deps: PanelDeps): void {
+  const scale = resolveTimerScale({
+    mode: view.settings.timerSizeMode,
+    customScale: view.settings.timerScale,
+    containerWidth: root.clientWidth,
+    containerHeight: Math.max(root.clientHeight, 180),
+    naturalWidth: TIMER_NATURAL_SIZE.panel.width,
+    naturalHeight: TIMER_NATURAL_SIZE.panel.height,
+  });
+  root.style.setProperty("--study-timer-scale", String(scale));
+  const sizeSelect = field(root, "timerSizeMode");
+  if (sizeSelect instanceof HTMLSelectElement && document.activeElement !== sizeSelect) {
+    sizeSelect.value = view.settings.timerSizeMode;
+  }
+  const sizeSlider = field(root, "timerScale");
+  if (sizeSlider instanceof HTMLInputElement && document.activeElement !== sizeSlider) {
+    sizeSlider.value = String(view.settings.timerScale);
+  }
+  setText(root, "scale", `${Math.round(view.settings.timerScale * 100)}%`);
   setText(root, "phase", view.timer.phaseLabel);
   setText(root, "clock", view.timer.timeLabel);
   setText(root, "today", view.todayLabel);
@@ -298,6 +344,8 @@ function fillSettings(root: HTMLElement, settings: Settings): void {
   setChecked(root, "timelapseOverlayTime", settings.timelapseOverlayTime);
   setChecked(root, "timelapseOverlayDate", settings.timelapseOverlayDate);
   setChecked(root, "timelapseOverlayBlocks", settings.timelapseOverlayBlocks);
+  setValue(root, "timerSizeMode", settings.timerSizeMode);
+  setValue(root, "timerScale", String(settings.timerScale));
   paintDip(root);
 }
 
@@ -357,6 +405,8 @@ function collectSettings(root: HTMLElement): { ok: true; value: Partial<Settings
       timelapseOverlayTime: readChecked(root, "timelapseOverlayTime"),
       timelapseOverlayDate: readChecked(root, "timelapseOverlayDate"),
       timelapseOverlayBlocks: readChecked(root, "timelapseOverlayBlocks"),
+      timerSizeMode: parseTimerSizeMode(readValue(root, "timerSizeMode")),
+      timerScale: clampTimerScale(readNumber(root, "timerScale")),
     },
   };
 }
@@ -365,6 +415,12 @@ function readPlaylist(root: HTMLElement, name: string): string | null {
   const input = field(root, name);
   if (!(input instanceof HTMLInputElement)) return "";
   return normalizePlaylistUri(input.value);
+}
+
+function readValue(root: HTMLElement, name: string): string {
+  const input = field(root, name);
+  if (input instanceof HTMLInputElement || input instanceof HTMLSelectElement) return input.value;
+  return "";
 }
 
 function readNumber(root: HTMLElement, name: string): number {
@@ -389,7 +445,7 @@ function setText(root: ParentNode, name: string, text: string): void {
 
 function setValue(root: ParentNode, name: string, value: string): void {
   const input = field(root, name);
-  if (input instanceof HTMLInputElement) input.value = value;
+  if (input instanceof HTMLInputElement || input instanceof HTMLSelectElement) input.value = value;
 }
 
 function setChecked(root: ParentNode, name: string, checked: boolean): void {

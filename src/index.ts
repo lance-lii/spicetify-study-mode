@@ -5,8 +5,9 @@ import { createNotifier } from "./platform/notify.js";
 import { createSpicetifyStore } from "./platform/store.js";
 import { mountLyricsOverlay } from "./lyrics/overlay.js";
 import { createThemeSync } from "./platform/theme.js";
-import { mountTimerCluster } from "./ui/cluster.js";
 import { createTimelapse } from "./platform/timelapse.js";
+import { mountTimerCluster } from "./ui/cluster.js";
+import { mountFocusScreen } from "./ui/focus-screen.js";
 import { createPanel } from "./ui/panel.js";
 import { injectStyles } from "./ui/styles.js";
 
@@ -43,6 +44,26 @@ function start(): void {
       console.error("[study-mode] timelapse", error);
     });
   };
+  const applySize = (mode: string, scale: number): void => {
+    controller.updateSettings({ timerSizeMode: mode, timerScale: scale });
+    render();
+  };
+  const focus = mountFocusScreen(document, {
+    onToggle: () => {
+      controller.toggle();
+      render();
+    },
+    onSkip: () => {
+      controller.skip();
+      endTimelapse();
+      render();
+    },
+    onReset: () => {
+      controller.reset();
+      endTimelapse();
+      render();
+    },
+  });
   const panel = createPanel({
     getView: () => controller.view(),
     save: (input) => {
@@ -76,6 +97,8 @@ function start(): void {
     saveTimelapse: () => {
       void timelapse.save(controller.getSettings());
     },
+    setTimerSize: applySize,
+    openFocus: () => focus.toggle(),
   });
 
   const theme = createThemeSync(document);
@@ -98,6 +121,8 @@ function start(): void {
       panel.open();
       render();
     },
+    onFocus: () => focus.toggle(),
+    onResize: (scale: number) => applySize("custom", scale),
   };
   const cluster = mountTimerCluster(document, handlers);
   const lyrics = mountLyricsOverlay(document, handlers);
@@ -111,8 +136,10 @@ function start(): void {
       console.error("[study-mode] timelapse", error);
     }
     const recording = timelapse.isRecording();
-    cluster.update(view.timer, { recording });
-    lyrics.update(view.timer, { recording });
+    const sizing = { mode: settings.timerSizeMode, scale: settings.timerScale, recording };
+    cluster.update(view.timer, sizing);
+    lyrics.update(view.timer, sizing);
+    focus.update(view.timer, { recording });
     panel.update(view);
     theme.sync(settings.adaptiveColors);
   };
