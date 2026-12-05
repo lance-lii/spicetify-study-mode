@@ -19,7 +19,8 @@ Study Mode is a [Spicetify](https://spicetify.app) extension for Spicetify CLI 2
 - A floating widget replaces the old lyrics pill. Collapsed, it is a progress ring and the time remaining. Drag it anywhere in the Spotify window; it snaps to edges and corners, stays on screen when the window changes size, and remembers where you left it. Click it, or press Enter, to expand a card with the countdown, block name, progress, controls, size shortcuts, and the song background. Collapse returns to the icon. Arrow keys move it while the icon or the card's drag handle is focused. Reduced motion turns the slide off.
 - **Timer placement** chooses the floating widget or the player bar. **Show floating widget** is "on the lyrics view" (the player bar shows the rest of the time) or "everywhere" (the bar stays hidden). Only one of those timers is visible. The focus screen hides both. The player-bar timer mounts inside the player bar and is never pinned over the library. Lyrics detection still covers Spotify's lyrics page and cinema view, and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) including cinema and fullscreen.
 - Colors follow the song. Spicy Lyrics' cover-color layer is used when it is on screen; otherwise the palette comes from the album art. Text stays light or dark so it stays readable. Turn this off to keep the static theme.
-- A blurred, slowly drifting cover-art background on the focus screen, the settings panel, and the expanded widget. It crossfades when the song changes, drifts while music is playing, and holds still when playback is paused. Turn it off, or pick Still / Calm / Flow, in settings. Reduced-motion stops the drift.
+- A song background on the focus screen, the settings panel, and the expanded widget. **Glass** (the default) keeps the album cover recognizable, with a light frost and translucent panels. **Blur** is the heavier wash. It crossfades when the song changes, drifts while music is playing, and holds still when playback is paused. Turn it off, or pick Still / Calm / Flow, in settings. Reduced-motion stops the drift.
+- The focus screen and the expanded widget include playback controls, separate from the study timer: title, artist, cover, previous, play or pause, next, a seek bar, shuffle, repeat, like, and volume.
 - Settings for durations, both playlists (pick from your library or paste a URI), auto-start, a short volume dip on playlist changes, desktop notifications, a chime, and adaptive colors.
 - Optional webcam timelapse, off by default. While a focus block is running it grabs a small frame every few seconds, then saves a video file on your computer. Nothing is uploaded.
 - Stats stored in `localStorage`: today's focus time, a daily streak, and a weekly bar chart. Export CSV or JSON, or clear the history.
@@ -71,7 +72,7 @@ spicetify apply
 5. Skip ends the block early. A skipped focus block is not added to your stats. Reset returns to an idle focus block and pauses playback if the timer was running. Reset does not delete history.
 6. When a focus block finishes, Study Mode logs it, chimes, and switches to the break playlist. After the configured number of focus blocks, the next break is the long one. Then the set starts over.
 7. Open lyrics (Spotify's lyrics button, or Spicy Lyrics). A small ring appears at the top-right. Drag it; it snaps to the edges and corners and does not cover lyric clicks outside its own circle. Click the ring to expand the card. **Collapse** (or Esc) returns to the icon. Close lyrics and the widget hides; the player-bar timer comes back. Set **Show floating widget** to **Everywhere** to keep the widget on every page, or **Timer placement** to **Player bar** to leave the widget off.
-8. Change **Timer size** in settings, or use Compact / Normal / Large on the expanded card. Drag the handle at the bottom-right of the card (or press Left and Right while that handle is focused) to set a custom scale. Choose **Fit to container** to grow the card toward the window. The expand icon opens the focus screen: a large countdown using the song colors. **Full screen** asks the window to take the display. Esc, or **Exit**, leaves the focus screen. While the card's move handle or the collapsed ring is focused, the arrow keys nudge it. Shift makes a longer nudge.
+8. Change **Timer size** in settings, or use Compact / Normal / Large on the expanded card. Drag the handle at the bottom-right of the card (or press Left and Right while that handle is focused) to set a custom scale. Choose **Fit to container** to grow the card toward the window. The expand icon opens the focus screen. You should see the album cover behind a glass panel, not a flat color wash. Under the countdown are the study controls (Pause, Skip, Reset, Full screen, Exit). Under those are the music controls. Drag the seek bar or focus it and use Left and Right (Shift for a bigger jump). Esc, or **Exit**, leaves the focus screen. **Background style → Blur** restores the heavier wash. While the card's move handle or the collapsed ring is focused, the arrow keys nudge it. Shift makes a longer nudge.
 
 If auto-start is off, the next block waits at full length until you press Start. The previous playlist keeps playing until you do.
 
@@ -91,8 +92,9 @@ A block that was actually running is still counted if it ends while Spotify is c
 | Desktop notification | on | Ask the OS to show a notification in addition to Spotify's own bubble |
 | Chime | on | Play a short tone generated in the client. No audio file is downloaded |
 | Match colors to the current song | on | Tint the controls, and feed the reactive background, from the song. Off leaves the static theme |
-| Song-reactive background | on | Blurred cover and color blobs behind the focus screen, settings panel, and expanded widget |
-| Background strength | 70% | How much of the cover shows through the scrim (20–100). Text stays on the scrim |
+| Song-reactive background | on | Cover and color behind the focus screen, settings panel, and expanded widget |
+| Background style | Glass | Glass keeps the cover visible. Blur is the heavier wash |
+| Background strength | 70% | Glass gets clearer as this rises. Blur lets more of the cover through the scrim (20–100) |
 | Background motion | Calm | Still, Calm, or Flow. Paused playback and reduced-motion hold the picture still |
 | Timer placement | Floating widget | Floating widget or the player-bar cluster. The widget hides the bar while it is on screen |
 | Show floating widget | On the lyrics view | On the lyrics view, or everywhere in the Spotify window |
@@ -167,7 +169,7 @@ The timer state machine, stats, playlist parsing, playback decisions, palette ch
 ```text
 src/timer/       countdown state machine
 src/stats/       today, streak, week, CSV and JSON
-src/playback/    when to switch or resume a playlist
+src/playback/    playlist changes, seek math, and track time
 src/theme/       palette choice, contrast, and background motion
 src/ui/placement.ts which timer is visible, and where the player-bar cluster mounts
 src/ui/widget-geom.ts drag clamping, snapping, and the saved position

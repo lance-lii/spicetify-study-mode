@@ -4,6 +4,7 @@ import {
   backgroundLook,
   clampBackgroundIntensity,
   parseBackgroundMotion,
+  parseBackgroundStyle,
   pickCoverUrl,
 } from "./background.js";
 import { sanitizeSettings } from "../settings/settings.js";
@@ -132,5 +133,30 @@ describe("song background", () => {
     });
     expect(sanitizeSettings(null).dynamicBackground).toBe(true);
     expect(sanitizeSettings(null).backgroundMotion).toBe("calm");
+    expect(parseBackgroundStyle("blur")).toBe("blur");
+    expect(parseBackgroundStyle("glass")).toBe("glass");
+    expect(parseBackgroundStyle("nope")).toBe("glass");
+    expect(sanitizeSettings(null).backgroundStyle).toBe("glass");
+  });
+
+  it("keeps the cover readable in glass and washes it out in blur", () => {
+    const shared = {
+      enabled: true,
+      trackKey: "t",
+      colors,
+      musicPlaying: true,
+      reducedMotion: false,
+      visible: true,
+      motion: "calm" as const,
+      intensity: 80,
+    };
+    const glass = backgroundLook({ ...shared, style: "glass" });
+    const blur = backgroundLook({ ...shared, style: "blur" });
+    expect(glass.style).toBe("glass");
+    expect(glass.blurPx).toBeLessThan(blur.blurPx);
+    expect(glass.artOpacity).toBeGreaterThan(blur.artOpacity);
+    expect(glass.scrim).toBeLessThan(blur.scrim);
+    expect(glass.scrim).toBeGreaterThanOrEqual(0.12);
+    expect(glass.blobOpacity).toBeLessThan(blur.blobOpacity);
   });
 });

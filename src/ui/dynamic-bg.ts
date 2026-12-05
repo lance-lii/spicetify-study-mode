@@ -1,4 +1,4 @@
-import { backgroundLook, pickCoverUrl, type BackgroundLook, type BackgroundMotion } from "../theme/background.js";
+import { backgroundLook, pickCoverUrl, type BackgroundLook, type BackgroundMotion, type BackgroundStyle } from "../theme/background.js";
 
 export interface BackgroundInput {
   enabled: boolean;
@@ -10,13 +10,19 @@ export interface BackgroundInput {
   visible: boolean;
   motion: BackgroundMotion;
   intensity: number;
+  style: BackgroundStyle;
 }
 
 export type BackgroundFrame = Omit<BackgroundInput, "visible">;
 
 export function readBackgroundFrame(
   doc: Document,
-  settings: { dynamicBackground: boolean; backgroundMotion: BackgroundMotion; backgroundIntensity: number },
+  settings: {
+    dynamicBackground: boolean;
+    backgroundMotion: BackgroundMotion;
+    backgroundIntensity: number;
+    backgroundStyle: BackgroundStyle;
+  },
 ): BackgroundFrame {
   const style = doc.documentElement.style;
   const color = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
@@ -41,6 +47,7 @@ export function readBackgroundFrame(
     reducedMotion: doc.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches === true,
     motion: settings.backgroundMotion,
     intensity: settings.backgroundIntensity,
+    style: settings.backgroundStyle,
   };
 }
 
@@ -61,7 +68,9 @@ export function mountDynamicBackground(host: HTMLElement): DynamicBackground {
   });
   const scrim = host.ownerDocument.createElement("span");
   scrim.className = "study-mode-bg-scrim";
-  root.append(...art, ...blobs, scrim);
+  const sheen = host.ownerDocument.createElement("span");
+  sheen.className = "study-mode-bg-sheen";
+  root.append(...art, ...blobs, scrim, sheen);
   host.prepend(root);
 
   let shown = 0;
@@ -73,6 +82,8 @@ export function mountDynamicBackground(host: HTMLElement): DynamicBackground {
       const look = backgroundLook(input);
       root.hidden = !input.enabled;
       root.classList.toggle("is-moving", look.animate);
+      root.classList.toggle("is-glass", look.style === "glass");
+      root.classList.toggle("is-blur", look.style === "blur");
       root.style.setProperty("--study-bg-duration", `${look.durationSec || 34}s`);
       root.style.setProperty("--study-bg-scrim", String(look.scrim));
       root.style.setProperty("--study-bg-blur", `${look.blurPx}px`);
@@ -108,7 +119,7 @@ function paintBlobs(blobs: HTMLSpanElement[], look: BackgroundLook): void {
     blob.style.setProperty("--blob-x", `${spec.x}%`);
     blob.style.setProperty("--blob-y", `${spec.y}%`);
     blob.style.setProperty("--blob-size", `${spec.size}%`);
-    blob.style.opacity = String(Math.min(0.95, look.artOpacity + 0.25));
+    blob.style.opacity = String(look.blobOpacity);
   });
 }
 

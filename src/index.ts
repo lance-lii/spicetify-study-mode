@@ -1,5 +1,6 @@
 import { createController } from "./app/controller.js";
 import { fetchUserPlaylists } from "./platform/playlists.js";
+import { createMusicPort } from "./platform/music.js";
 import { createSpotifyPlayback } from "./platform/playback.js";
 import { createNotifier } from "./platform/notify.js";
 import { createSpicetifyStore } from "./platform/store.js";
@@ -53,6 +54,7 @@ function start(): void {
     controller.updateSettings({ timerSizeMode: mode, timerScale: scale });
     render();
   };
+  const music = createMusicPort();
   const focus = mountFocusScreen(document, {
     onToggle: () => {
       controller.toggle();
@@ -68,7 +70,7 @@ function start(): void {
       endTimelapse();
       render();
     },
-  });
+  }, music);
   const panel = createPanel({
     getView: () => controller.view(),
     save: (input) => {
@@ -140,7 +142,7 @@ function start(): void {
     onSize: (mode: "compact" | "normal" | "large") => applySize(mode, PRESET_SCALE[mode]),
   };
   const cluster = mountTimerCluster(document, handlers);
-  const widget = mountStudyWidget(document, handlers);
+  const widget = mountStudyWidget(document, handlers, music);
 
   const render = (): void => {
     const view = controller.view();

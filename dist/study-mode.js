@@ -178,6 +178,9 @@
     if (value === "off" || value === "calm" || value === "flow") return value;
     return "calm";
   }
+  function parseBackgroundStyle(value) {
+    return value === "blur" ? "blur" : "glass";
+  }
   function clampBackgroundIntensity(value) {
     if (!Number.isFinite(value)) return 70;
     return Math.min(100, Math.max(20, Math.round(value)));
@@ -214,17 +217,21 @@
   function backgroundLook(input) {
     const intensity = clampBackgroundIntensity(input.intensity);
     const amount = intensity / 100;
+    const style = input.style === "blur" ? "blur" : input.style === "glass" ? "glass" : "blur";
     const animate = input.enabled && input.visible && input.musicPlaying && !input.reducedMotion && input.motion !== "off";
     const base = input.motion === "flow" ? 16 : 34;
     const durationSec = animate ? Math.round(base - amount * 6) : 0;
+    const glass = style === "glass";
     return {
       blobs: backgroundBlobs(input.trackKey, input.colors),
       animate,
       durationSec,
-      scrim: Math.round((0.8 - amount * 0.22) * 100) / 100,
-      artOpacity: input.enabled ? Math.round((0.22 + amount * 0.48) * 100) / 100 : 0,
-      blurPx: Math.round(40 + amount * 28),
-      crossfadeMs: input.reducedMotion ? 0 : 900
+      scrim: glass ? Math.round((0.24 - amount * 0.1) * 100) / 100 : Math.round((0.8 - amount * 0.22) * 100) / 100,
+      artOpacity: input.enabled ? Math.round((glass ? 0.9 + amount * 0.08 : 0.22 + amount * 0.48) * 100) / 100 : 0,
+      blurPx: glass ? Math.round(8 - amount * 6) : Math.round(40 + amount * 28),
+      crossfadeMs: input.reducedMotion ? 0 : 900,
+      style,
+      blobOpacity: glass ? 0.16 : Math.min(0.95, (input.enabled ? 0.22 + amount * 0.48 : 0) + 0.25)
     };
   }
 
@@ -263,7 +270,7 @@
   var NUDGE_PX = 12;
   var DRAG_THRESHOLD_PX = 4;
   var COLLAPSED_NATURAL = 68;
-  var EXPANDED_NATURAL = { width: 300, height: 228 };
+  var EXPANDED_NATURAL = { width: 300, height: 420 };
   function clampUnit(value) {
     if (!Number.isFinite(value)) return 0;
     return Math.min(1, Math.max(0, value));
@@ -404,6 +411,7 @@
     dynamicBackground: true,
     backgroundIntensity: 70,
     backgroundMotion: "calm",
+    backgroundStyle: "glass",
     timerPlacement: "floating",
     floatingScope: "lyrics",
     widgetExpanded: false,
@@ -444,6 +452,7 @@
         typeof source.backgroundIntensity === "number" ? source.backgroundIntensity : typeof source.backgroundIntensity === "string" ? Number(source.backgroundIntensity) : DEFAULT_SETTINGS.backgroundIntensity
       ),
       backgroundMotion: parseBackgroundMotion(source.backgroundMotion),
+      backgroundStyle: parseBackgroundStyle(source.backgroundStyle),
       timerPlacement: parseTimerPlacement(source.timerPlacement),
       floatingScope: parseFloatingScope(source.floatingScope),
       widgetExpanded: readBoolean(source.widgetExpanded, DEFAULT_SETTINGS.widgetExpanded),
@@ -1034,6 +1043,219 @@
     }
   }
 
+  // src/playback/transport.ts
+  function formatTrackTime(ms) {
+    const total = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1e3));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total % 3600 / 60);
+    const seconds = total % 60;
+    const ss = String(seconds).padStart(2, "0");
+    if (hours > 0) return `${hours}:${String(minutes).padStart(2, "0")}:${ss}`;
+    return `${minutes}:${ss}`;
+  }
+  function clampUnit2(value) {
+    if (!Number.isFinite(value)) return 0;
+    return Math.min(1, Math.max(0, value));
+  }
+  function seekRatio(positionMs, durationMs) {
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return 0;
+    const position = Number.isFinite(positionMs) ? positionMs : 0;
+    return clampUnit2(position / durationMs);
+  }
+  function positionFromRatio(ratio, durationMs) {
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return 0;
+    return Math.round(clampUnit2(ratio) * durationMs);
+  }
+  function pointerRatio(client, origin, span) {
+    if (!Number.isFinite(client) || !Number.isFinite(origin) || !Number.isFinite(span) || span <= 0) return 0;
+    return clampUnit2((client - origin) / span);
+  }
+  function nudgePosition(positionMs, durationMs, deltaMs) {
+    const duration = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+    const position = Number.isFinite(positionMs) ? positionMs : 0;
+    const delta = Number.isFinite(deltaMs) ? deltaMs : 0;
+    return Math.min(duration, Math.max(0, Math.round(position + delta)));
+  }
+  function nextRepeat(mode) {
+    if (mode === "off") return "context";
+    if (mode === "context") return "track";
+    return "off";
+  }
+  function repeatFromCode(code) {
+    if (code === 1) return "context";
+    if (code === 2) return "track";
+    return "off";
+  }
+  function repeatToCode(mode) {
+    if (mode === "context") return 1;
+    if (mode === "track") return 2;
+    return 0;
+  }
+  function clampVolume(value) {
+    if (!Number.isFinite(value)) return 0;
+    return Math.min(1, Math.max(0, Math.round(value * 100) / 100));
+  }
+  function trackTitle(item) {
+    const title = item?.metadata?.title ?? item?.name ?? "";
+    const trimmed = title.trim();
+    return trimmed || "Nothing playing";
+  }
+  function trackArtist(item) {
+    const named = item?.metadata?.artist_name || item?.metadata?.album_artist_name || "";
+    if (named.trim()) return named.trim();
+    return (item?.artists ?? []).map((artist) => artist.name?.trim()).filter((name) => Boolean(name)).join(", ");
+  }
+  function durationFromItem(item, fallbackMs = 0) {
+    const fromItem = item?.duration?.milliseconds;
+    if (typeof fromItem === "number" && Number.isFinite(fromItem) && fromItem > 0) return fromItem;
+    const meta = Number(item?.metadata?.duration);
+    if (Number.isFinite(meta) && meta > 0) return meta;
+    return Number.isFinite(fallbackMs) && fallbackMs > 0 ? fallbackMs : 0;
+  }
+
+  // src/platform/music.ts
+  var EMPTY = {
+    title: "Nothing playing",
+    artist: "",
+    coverUrl: null,
+    positionMs: 0,
+    durationMs: 0,
+    playing: false,
+    shuffle: false,
+    repeat: "off",
+    liked: null,
+    volume: 0,
+    canSeek: false,
+    canSkip: false,
+    canShuffle: false,
+    canRepeat: false,
+    canLike: false,
+    canVolume: false
+  };
+  function createMusicPort() {
+    let liked = null;
+    let likedFor = "";
+    const refreshLiked = (uri) => {
+      if (!uri || uri === likedFor) return;
+      likedFor = uri;
+      liked = null;
+      const getHeart = Spicetify?.Platform?.PlayerAPI?.getHeart;
+      if (!getHeart) return;
+      void Promise.resolve().then(() => getHeart()).then((value) => {
+        if (likedFor === uri && typeof value === "boolean") liked = value;
+      }).catch(() => void 0);
+    };
+    return {
+      read() {
+        try {
+          const player = Spicetify?.Player;
+          const item = player?.data?.item;
+          const uri = item?.uri ?? "";
+          refreshLiked(uri);
+          const durationMs = durationFromItem(item, numberOr(player?.getDuration?.(), 0));
+          const positionMs = Math.min(durationMs || Number.MAX_SAFE_INTEGER, Math.max(0, numberOr(player?.getProgress?.(), 0)));
+          return {
+            title: trackTitle(item),
+            artist: trackArtist(item),
+            coverUrl: pickCoverUrl([
+              item?.metadata?.image_xlarge_url,
+              item?.metadata?.image_large_url,
+              item?.metadata?.image_url,
+              item?.images?.[0]?.url
+            ]),
+            positionMs: durationMs > 0 ? Math.min(durationMs, positionMs) : positionMs,
+            durationMs,
+            playing: player?.isPlaying?.() === true,
+            shuffle: player?.getShuffle?.() === true,
+            repeat: repeatFromCode(numberOr(player?.getRepeat?.(), 0)),
+            liked,
+            volume: clampVolume(numberOr(player?.getVolume?.(), 0)),
+            canSeek: typeof player?.seek === "function",
+            canSkip: typeof player?.next === "function" && typeof player?.back === "function",
+            canShuffle: typeof player?.setShuffle === "function",
+            canRepeat: typeof player?.setRepeat === "function",
+            canLike: typeof Spicetify?.Platform?.PlayerAPI?.toggleHeart === "function",
+            canVolume: typeof player?.setVolume === "function"
+          };
+        } catch (error) {
+          console.error("[study-mode] could not read playback", error);
+          return EMPTY;
+        }
+      },
+      previous() {
+        call(() => Spicetify?.Player?.back?.());
+      },
+      toggle() {
+        call(() => {
+          const player = Spicetify?.Player;
+          if (!player) return;
+          if (player.isPlaying?.()) player.pause();
+          else player.play();
+        });
+      },
+      next() {
+        call(() => Spicetify?.Player?.next?.());
+      },
+      seek(positionMs) {
+        call(() => Spicetify?.Player?.seek?.(Math.max(0, Math.round(positionMs))));
+      },
+      shuffle() {
+        call(() => {
+          const player = Spicetify?.Player;
+          if (!player?.setShuffle) return;
+          player.setShuffle(player.getShuffle?.() !== true);
+        });
+      },
+      repeat() {
+        call(() => {
+          const player = Spicetify?.Player;
+          if (!player?.setRepeat) return;
+          const mode = repeatFromCode(numberOr(player.getRepeat?.(), 0));
+          player.setRepeat(repeatToCode(nextRepeat(mode)));
+        });
+      },
+      like() {
+        const toggleHeart = Spicetify?.Platform?.PlayerAPI?.toggleHeart;
+        if (!toggleHeart) return;
+        void Promise.resolve().then(() => toggleHeart()).then((value) => {
+          if (typeof value === "boolean") liked = value;
+          else if (liked != null) liked = !liked;
+        }).catch((error) => {
+          console.error("[study-mode] like failed", error);
+        });
+      },
+      setVolume(level) {
+        call(() => Spicetify?.Player?.setVolume(clampVolume(level)));
+      },
+      watchProgress(listener) {
+        const player = Spicetify?.Player;
+        if (!player?.addEventListener || !player.removeEventListener) return () => void 0;
+        const wrapped = () => listener();
+        try {
+          player.addEventListener("onprogress", wrapped);
+        } catch {
+          return () => void 0;
+        }
+        return () => {
+          try {
+            player.removeEventListener("onprogress", wrapped);
+          } catch {
+          }
+        };
+      }
+    };
+  }
+  function numberOr(value, fallback) {
+    return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  }
+  function call(run) {
+    try {
+      run();
+    } catch (error) {
+      console.error("[study-mode] playback control failed", error);
+    }
+  }
+
   // src/platform/playback.ts
   function createSpotifyPlayback() {
     return {
@@ -1333,7 +1555,8 @@
       musicPlaying,
       reducedMotion: doc.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches === true,
       motion: settings.backgroundMotion,
-      intensity: settings.backgroundIntensity
+      intensity: settings.backgroundIntensity,
+      style: settings.backgroundStyle
     };
   }
   function mountDynamicBackground(host) {
@@ -1348,7 +1571,9 @@
     });
     const scrim = host.ownerDocument.createElement("span");
     scrim.className = "study-mode-bg-scrim";
-    root.append(...art, ...blobs, scrim);
+    const sheen = host.ownerDocument.createElement("span");
+    sheen.className = "study-mode-bg-sheen";
+    root.append(...art, ...blobs, scrim, sheen);
     host.prepend(root);
     let shown = 0;
     let cover = "";
@@ -1358,6 +1583,8 @@
         const look = backgroundLook(input);
         root.hidden = !input.enabled;
         root.classList.toggle("is-moving", look.animate);
+        root.classList.toggle("is-glass", look.style === "glass");
+        root.classList.toggle("is-blur", look.style === "blur");
         root.style.setProperty("--study-bg-duration", `${look.durationSec || 34}s`);
         root.style.setProperty("--study-bg-scrim", String(look.scrim));
         root.style.setProperty("--study-bg-blur", `${look.blurPx}px`);
@@ -1391,7 +1618,7 @@
       blob.style.setProperty("--blob-x", `${spec.x}%`);
       blob.style.setProperty("--blob-y", `${spec.y}%`);
       blob.style.setProperty("--blob-size", `${spec.size}%`);
-      blob.style.opacity = String(Math.min(0.95, look.artOpacity + 0.25));
+      blob.style.opacity = String(look.blobOpacity);
     });
   }
   function paintCover(art, input, look, getShown, setShown, getCover, setCover) {
@@ -1430,6 +1657,27 @@
     reset: svg(
       `<path d="M8 2.4a5.6 5.6 0 1 1-4.6 8.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.1 5.2V2.6H5.8"/>`
     ),
+    previous: svg(`<path d="M13.2 3.2v9.6L5.6 8l7.6-4.8zM3.4 3.2h2v9.6h-2z"/>`),
+    next: svg(`<path d="M2.8 3.2v9.6L10.4 8 2.8 3.2zM10.8 3.2h2v9.6h-2z"/>`),
+    shuffle: svg(
+      `<path d="M2 4.2h2.2l6.2 7.6H13M2 11.8h2.2l1.6-2M10.2 4.2H13M11.4 2.8 13 4.2 11.4 5.6M11.4 10.4 13 11.8l-1.6 1.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>`
+    ),
+    repeat: svg(
+      `<path d="M3 8a5 5 0 0 1 8.2-3.8M13 8a5 5 0 0 1-8.2 3.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M10.2 2.6 11.6 4.2 9.6 4.8M5.8 13.4 4.4 11.8 6.4 11.2"/>`
+    ),
+    repeatOne: svg(
+      `<path d="M3 8a5 5 0 0 1 8.2-3.8M13 8a5 5 0 0 1-8.2 3.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8 6.2v4.2M6.8 7.1 8 6.2"/>`
+    ),
+    heart: svg(
+      `<path d="M8 13.2S2.6 9.6 2.6 6.2A2.7 2.7 0 0 1 8 5.2a2.7 2.7 0 0 1 5.4 1c0 3.4-5.4 7-5.4 7z" fill="none" stroke="currentColor" stroke-width="1.3"/>`
+    ),
+    heartFilled: svg(`<path d="M8 13.2S2.6 9.6 2.6 6.2A2.7 2.7 0 0 1 8 5.2a2.7 2.7 0 0 1 5.4 1c0 3.4-5.4 7-5.4 7z"/>`),
+    volume: svg(
+      `<path d="M3 6.2h2.2L8.2 3.6v8.8L5.2 9.8H3zM10 6.2a2.6 2.6 0 0 1 0 3.6M11.6 4.6a4.6 4.6 0 0 1 0 6.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>`
+    ),
+    volumeMuted: svg(
+      `<path d="M3 6.2h2.2L8.2 3.6v8.8L5.2 9.8H3zM10.2 6.4l3.2 3.2M13.4 6.4l-3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>`
+    ),
     collapse: svg(
       `<path d="M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4" fill="none" stroke="currentColor" stroke-width="1.6"/>`
     ),
@@ -1441,9 +1689,208 @@
     )
   };
 
+  // src/ui/now-playing.ts
+  var SEEK_STEP_MS = 5e3;
+  function mountNowPlaying(doc, port) {
+    const root = doc.createElement("section");
+    root.className = "study-mode-player";
+    root.setAttribute("aria-label", "Playback");
+    const meta = doc.createElement("div");
+    meta.className = "study-mode-track";
+    const cover = doc.createElement("img");
+    cover.className = "study-mode-cover";
+    cover.alt = "";
+    cover.hidden = true;
+    const names = doc.createElement("div");
+    names.className = "study-mode-track-names";
+    const title = doc.createElement("p");
+    title.className = "study-mode-track-title";
+    const artist = doc.createElement("p");
+    artist.className = "study-mode-track-artist";
+    names.append(title, artist);
+    meta.append(cover, names);
+    const controls = doc.createElement("div");
+    controls.className = "study-mode-transport";
+    const shuffle = iconButton(doc, "Shuffle", ICONS.shuffle, () => port.shuffle());
+    const previous = iconButton(doc, "Previous track", ICONS.previous, () => port.previous());
+    const play = iconButton(doc, "Play music", ICONS.play, () => port.toggle());
+    play.classList.add("study-mode-play");
+    const next = iconButton(doc, "Next track", ICONS.next, () => port.next());
+    const repeat = iconButton(doc, "Repeat", ICONS.repeat, () => port.repeat());
+    const like = iconButton(doc, "Save to Liked Songs", ICONS.heart, () => port.like());
+    controls.append(shuffle, previous, play, next, repeat, like);
+    const times = doc.createElement("div");
+    times.className = "study-mode-times";
+    const elapsed = doc.createElement("span");
+    const total = doc.createElement("span");
+    const seek = doc.createElement("div");
+    seek.className = "study-mode-seek";
+    seek.tabIndex = 0;
+    seek.setAttribute("role", "slider");
+    seek.setAttribute("aria-label", "Song position");
+    seek.setAttribute("aria-valuemin", "0");
+    const seekFill = doc.createElement("span");
+    seek.append(seekFill);
+    times.append(elapsed, seek, total);
+    const volumeRow = doc.createElement("label");
+    volumeRow.className = "study-mode-volume";
+    const volumeIcon = doc.createElement("span");
+    volumeIcon.className = "study-mode-icon";
+    volumeIcon.innerHTML = ICONS.volume;
+    volumeIcon.setAttribute("aria-hidden", "true");
+    const volume = doc.createElement("input");
+    volume.type = "range";
+    volume.min = "0";
+    volume.max = "1";
+    volume.step = "0.01";
+    volume.setAttribute("aria-label", "Volume");
+    volumeRow.append(volumeIcon, volume);
+    root.append(meta, controls, times, volumeRow);
+    let seeking = false;
+    let snapshot = port.read();
+    let unwatch = null;
+    const paintSeek = (ratio, positionMs, durationMs) => {
+      const safe = Math.min(1, Math.max(0, ratio));
+      seekFill.style.width = `${Math.round(safe * 100)}%`;
+      seek.setAttribute("aria-valuemax", String(Math.round(durationMs)));
+      seek.setAttribute("aria-valuenow", String(Math.round(positionMs)));
+      seek.setAttribute("aria-valuetext", `${formatTrackTime(positionMs)} of ${formatTrackTime(durationMs)}`);
+      elapsed.textContent = formatTrackTime(positionMs);
+      total.textContent = formatTrackTime(durationMs);
+    };
+    const paint = (state) => {
+      snapshot = state;
+      title.textContent = state.title;
+      artist.textContent = state.artist;
+      artist.hidden = state.artist.length === 0;
+      if (state.coverUrl) {
+        if (cover.src !== state.coverUrl) cover.src = state.coverUrl;
+        cover.hidden = false;
+      } else {
+        cover.removeAttribute("src");
+        cover.hidden = true;
+      }
+      play.innerHTML = state.playing ? ICONS.pause : ICONS.play;
+      play.setAttribute("aria-label", state.playing ? "Pause music" : "Play music");
+      play.title = state.playing ? "Pause music" : "Play music";
+      setPressed(shuffle, state.shuffle, state.canShuffle);
+      shuffle.setAttribute("aria-label", state.shuffle ? "Shuffle on" : "Shuffle off");
+      setPressed(repeat, state.repeat !== "off", state.canRepeat);
+      repeat.innerHTML = state.repeat === "track" ? ICONS.repeatOne : ICONS.repeat;
+      repeat.setAttribute(
+        "aria-label",
+        state.repeat === "track" ? "Repeat track" : state.repeat === "context" ? "Repeat context" : "Repeat off"
+      );
+      setPressed(like, state.liked === true, state.canLike);
+      like.innerHTML = state.liked ? ICONS.heartFilled : ICONS.heart;
+      like.setAttribute("aria-label", state.liked ? "Remove from Liked Songs" : "Save to Liked Songs");
+      setEnabled(previous, state.canSkip);
+      setEnabled(play, true);
+      setEnabled(next, state.canSkip);
+      seek.tabIndex = state.canSeek ? 0 : -1;
+      seek.setAttribute("aria-disabled", state.canSeek ? "false" : "true");
+      if (!seeking) paintSeek(seekRatio(state.positionMs, state.durationMs), state.positionMs, state.durationMs);
+      if (doc.activeElement !== volume) volume.value = String(state.volume);
+      volume.disabled = !state.canVolume;
+      volumeIcon.innerHTML = state.volume <= 1e-3 ? ICONS.volumeMuted : ICONS.volume;
+    };
+    const ratioFrom = (clientX) => {
+      const rect = seek.getBoundingClientRect();
+      return pointerRatio(clientX, rect.left, rect.width);
+    };
+    seek.addEventListener("pointerdown", (event) => {
+      if (!snapshot.canSeek || event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      seeking = true;
+      seek.setPointerCapture(event.pointerId);
+      const ratio = ratioFrom(event.clientX);
+      paintSeek(ratio, positionFromRatio(ratio, snapshot.durationMs), snapshot.durationMs);
+    });
+    seek.addEventListener("pointermove", (event) => {
+      if (!seeking) return;
+      const ratio = ratioFrom(event.clientX);
+      paintSeek(ratio, positionFromRatio(ratio, snapshot.durationMs), snapshot.durationMs);
+    });
+    const finishSeek = (event) => {
+      if (!seeking || event.pointerId === void 0) return;
+      seeking = false;
+      port.seek(positionFromRatio(ratioFrom(event.clientX), snapshot.durationMs));
+    };
+    seek.addEventListener("pointerup", finishSeek);
+    seek.addEventListener("pointercancel", finishSeek);
+    seek.addEventListener("keydown", (event) => {
+      if (!snapshot.canSeek) return;
+      const step = event.shiftKey ? SEEK_STEP_MS * 3 : SEEK_STEP_MS;
+      if (event.key === "Home") {
+        event.preventDefault();
+        port.seek(0);
+        return;
+      }
+      if (event.key === "End") {
+        event.preventDefault();
+        port.seek(snapshot.durationMs);
+        return;
+      }
+      const delta = event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0;
+      if (delta === 0) return;
+      event.preventDefault();
+      port.seek(nudgePosition(snapshot.positionMs, snapshot.durationMs, delta));
+    });
+    volume.addEventListener("input", () => {
+      port.setVolume(Number(volume.value));
+    });
+    const setActive = (active) => {
+      if (active && !unwatch) {
+        unwatch = port.watchProgress(() => {
+          if (!seeking) paint(port.read());
+        });
+        return;
+      }
+      if (!active && unwatch) {
+        unwatch();
+        unwatch = null;
+      }
+    };
+    return {
+      element: root,
+      update(active) {
+        root.hidden = !active;
+        setActive(active);
+        if (!active || seeking) return;
+        paint(port.read());
+      },
+      destroy() {
+        setActive(false);
+        root.remove();
+      }
+    };
+  }
+  function setPressed(button3, pressed, enabled) {
+    button3.setAttribute("aria-pressed", pressed ? "true" : "false");
+    setEnabled(button3, enabled);
+  }
+  function setEnabled(button3, enabled) {
+    button3.disabled = !enabled;
+    button3.setAttribute("aria-disabled", enabled ? "false" : "true");
+  }
+  function iconButton(doc, label, icon, onClick) {
+    const element = doc.createElement("button");
+    element.type = "button";
+    element.innerHTML = icon;
+    element.title = label;
+    element.setAttribute("aria-label", label);
+    element.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onClick();
+    });
+    return element;
+  }
+
   // src/ui/widget.ts
   var RING_C = 2 * Math.PI * 15;
-  function mountStudyWidget(doc, handlers) {
+  function mountStudyWidget(doc, handlers, music) {
     const widget = doc.createElement("div");
     widget.id = "study-mode-widget";
     widget.hidden = true;
@@ -1479,7 +1926,7 @@
     handle.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight");
     const phase = doc.createElement("span");
     phase.className = "study-mode-phase";
-    const collapse = iconButton(doc, "Collapse to an icon", ICONS.collapse, () => handlers.onExpanded(false));
+    const collapse = iconButton2(doc, "Collapse to an icon", ICONS.collapse, () => handlers.onExpanded(false));
     handle.append(phase, collapse);
     const clock = doc.createElement("p");
     clock.className = "study-mode-clock";
@@ -1504,11 +1951,12 @@
     toggle.append(toggleIcon, recording);
     actions.append(
       toggle,
-      iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip),
-      iconButton(doc, "Reset the timer", ICONS.reset, handlers.onReset),
-      iconButton(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen),
-      iconButton(doc, "Open focus timer", ICONS.expand, handlers.onFocus)
+      iconButton2(doc, "Skip to the next block", ICONS.skip, handlers.onSkip),
+      iconButton2(doc, "Reset the timer", ICONS.reset, handlers.onReset),
+      iconButton2(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen),
+      iconButton2(doc, "Open focus timer", ICONS.expand, handlers.onFocus)
     );
+    const player = mountNowPlaying(doc, music);
     const quick = doc.createElement("div");
     quick.className = "study-mode-quick";
     quick.setAttribute("role", "group");
@@ -1533,7 +1981,7 @@
     resize.setAttribute("aria-valuemin", String(TIMER_SCALE_MIN));
     resize.setAttribute("aria-valuemax", String(TIMER_SCALE_MAX));
     resize.setAttribute("aria-valuenow", "1");
-    card.append(handle, clock, meter, actions, quick, resize);
+    card.append(handle, clock, meter, actions, player.element, quick, resize);
     widget.append(chip, card);
     doc.body.append(widget);
     let expanded = false;
@@ -1654,6 +2102,9 @@
       update(frame) {
         const show = shouldShowWidget(frame);
         expanded = frame.expanded;
+        const glass = (frame.background?.style ?? "glass") === "glass";
+        widget.classList.toggle("is-glass", glass && frame.expanded);
+        player.update(show && frame.expanded);
         widget.hidden = !show;
         widget.dataset.expanded = frame.expanded ? "true" : "false";
         widget.setAttribute("aria-expanded", frame.expanded ? "true" : "false");
@@ -1706,11 +2157,13 @@
           reducedMotion: frame.background?.reducedMotion === true,
           visible: show && frame.expanded && frame.background?.enabled === true,
           motion: frame.background?.motion ?? "calm",
-          intensity: frame.background?.intensity ?? 70
+          intensity: frame.background?.intensity ?? 70,
+          style: frame.background?.style ?? "glass"
         });
       },
       destroy() {
         doc.defaultView?.removeEventListener("resize", onResizeWindow);
+        player.destroy();
         background.destroy();
         widget.remove();
       }
@@ -1734,7 +2187,7 @@
     });
     return element;
   }
-  function iconButton(doc, label, icon, onClick) {
+  function iconButton2(doc, label, icon, onClick) {
     const element = button(doc, onClick);
     element.innerHTML = icon;
     element.title = label;
@@ -2584,10 +3037,10 @@
     recording.hidden = true;
     recording.textContent = "REC";
     toggle.append(icon, phase, readout, recording);
-    const skip2 = iconButton2(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
-    const reset2 = iconButton2(doc, "Reset the timer", ICONS.reset, handlers.onReset);
-    const settings = iconButton2(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen);
-    const focus = iconButton2(doc, "Open focus timer", ICONS.expand, handlers.onFocus);
+    const skip2 = iconButton3(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
+    const reset2 = iconButton3(doc, "Reset the timer", ICONS.reset, handlers.onReset);
+    const settings = iconButton3(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen);
+    const focus = iconButton3(doc, "Open focus timer", ICONS.expand, handlers.onFocus);
     cluster.append(toggle, skip2, reset2, settings, focus);
     let observer = null;
     let observed = null;
@@ -2679,7 +3132,7 @@
     });
     return element;
   }
-  function iconButton2(doc, label, icon, onClick) {
+  function iconButton3(doc, label, icon, onClick) {
     const element = button2(doc, onClick);
     element.innerHTML = icon;
     element.title = label;
@@ -2729,7 +3182,7 @@
   }
 
   // src/ui/focus-screen.ts
-  function mountFocusScreen(doc, handlers) {
+  function mountFocusScreen(doc, handlers, music) {
     const screen = doc.createElement("div");
     screen.id = "study-mode-focus";
     screen.hidden = true;
@@ -2754,7 +3207,14 @@
     const exit = actionButton(doc, () => close(), "Exit");
     exit.setAttribute("aria-label", "Exit focus timer");
     actions.append(toggle, skip2, reset2, fullscreen, exit);
-    screen.append(recording, phase, clock, actions);
+    const card = doc.createElement("div");
+    card.className = "study-mode-timer-card";
+    card.append(recording, phase, clock, actions);
+    const player = mountNowPlaying(doc, music);
+    const stage = doc.createElement("div");
+    stage.className = "study-mode-stage";
+    stage.append(card, player.element);
+    screen.append(stage);
     doc.body.append(screen);
     const background = mountDynamicBackground(screen);
     let open = false;
@@ -2800,8 +3260,12 @@
           reducedMotion: flags?.background?.reducedMotion === true,
           visible: open,
           motion: flags?.background?.motion ?? "calm",
-          intensity: flags?.background?.intensity ?? 70
+          intensity: flags?.background?.intensity ?? 70,
+          style: flags?.background?.style ?? "glass"
         });
+        const glass = (flags?.background?.style ?? "glass") === "glass";
+        screen.classList.toggle("is-glass", glass);
+        player.update(open);
         const isRecording = flags?.recording === true;
         recording.hidden = !isRecording;
         screen.classList.toggle("is-recording", isRecording);
@@ -2821,6 +3285,7 @@
       },
       isOpen: () => open,
       destroy() {
+        player.destroy();
         background.destroy();
         doc.removeEventListener("keydown", onKey);
         doc.removeEventListener("fullscreenchange", onFullscreenChange);
@@ -2949,6 +3414,12 @@
     <label>Background strength <span data-live="bg-strength"></span>
       <input data-field="backgroundIntensity" type="range" min="20" max="100" step="5" aria-label="Background strength">
     </label>
+    <label>Background style
+      <select data-field="backgroundStyle">
+        <option value="glass">Glass (cover visible)</option>
+        <option value="blur">Blur</option>
+      </select>
+    </label>
     <label>Background motion
       <select data-field="backgroundMotion">
         <option value="off">Still</option>
@@ -3063,6 +3534,7 @@
     form.querySelector("[data-action='focus-screen']")?.addEventListener("click", () => deps.openFocus());
     form.querySelector("[data-field='dynamicBackground']")?.addEventListener("change", () => deps.save(collectPartial(root)));
     form.querySelector("[data-field='backgroundMotion']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+    form.querySelector("[data-field='backgroundStyle']")?.addEventListener("change", () => deps.save(collectPartial(root)));
     form.querySelector("[data-field='backgroundIntensity']")?.addEventListener("change", () => deps.save(collectPartial(root)));
     form.querySelector("[data-field='timerPlacement']")?.addEventListener("change", () => deps.save(collectPartial(root)));
     form.querySelector("[data-field='floatingScope']")?.addEventListener("change", () => deps.save(collectPartial(root)));
@@ -3105,7 +3577,7 @@
       naturalHeight: TIMER_NATURAL_SIZE.panel.height
     });
     root.style.setProperty("--study-timer-scale", String(scale));
-    for (const name of ["timerPlacement", "floatingScope"]) {
+    for (const name of ["timerPlacement", "floatingScope", "backgroundStyle", "backgroundMotion"]) {
       const select = field(root, name);
       if (select instanceof HTMLSelectElement && document.activeElement !== select) {
         select.value = view.settings[name];
@@ -3194,6 +3666,7 @@
     setChecked(root, "dynamicBackground", settings.dynamicBackground);
     setValue(root, "backgroundIntensity", String(settings.backgroundIntensity));
     setValue(root, "backgroundMotion", settings.backgroundMotion);
+    setValue(root, "backgroundStyle", settings.backgroundStyle);
     setValue(root, "timelapseIntervalSec", String(settings.timelapseIntervalSec));
     setValue(root, "timelapseFps", String(settings.timelapseFps));
     setValue(root, "timelapseTargetSec", String(settings.timelapseTargetSec));
@@ -3262,6 +3735,7 @@
         dynamicBackground: readChecked(root, "dynamicBackground"),
         backgroundIntensity: readNumber2(root, "backgroundIntensity"),
         backgroundMotion: parseBackgroundMotion(readValue(root, "backgroundMotion")),
+        backgroundStyle: parseBackgroundStyle(readValue(root, "backgroundStyle")),
         timelapseEnabled: readChecked(root, "timelapseEnabled"),
         timelapseIntervalSec: readNumber2(root, "timelapseIntervalSec"),
         timelapseFps: readNumber2(root, "timelapseFps"),
@@ -3624,6 +4098,7 @@ html[data-study-theme] #study-mode-cluster {
   flex-direction: column;
   gap: calc(8px * var(--study-timer-scale, 1));
   padding: calc(12px * var(--study-timer-scale, 1));
+  overflow: auto;
 }
 #study-mode-widget .study-mode-handle {
   display: flex;
@@ -3755,7 +4230,7 @@ html[data-study-theme] #study-mode-cluster {
   justify-content: center;
   gap: 12px;
 }
-#study-mode-focus button {
+#study-mode-focus .study-mode-actions button {
   min-width: 96px;
   min-height: 48px;
   padding: 12px 18px;
@@ -3768,14 +4243,14 @@ html[data-study-theme] #study-mode-cluster {
   font-weight: 700;
   cursor: pointer;
 }
-#study-mode-focus button:hover {
+#study-mode-focus .study-mode-actions button:hover {
   background: rgba(255, 255, 255, 0.2);
 }
-#study-mode-focus button:focus-visible {
+#study-mode-focus .study-mode-actions button:focus-visible {
   outline: 3px solid var(--study-accent, #1ed760);
   outline-offset: 3px;
 }
-#study-mode-focus button:first-child {
+#study-mode-focus .study-mode-actions button:first-child {
   background: var(--study-accent, #1ed760);
   color: var(--study-on-accent, #000);
 }
@@ -3844,6 +4319,20 @@ html[data-study-theme] #study-mode-cluster {
   opacity: 0;
   transition: opacity var(--study-bg-fade, 900ms) ease;
 }
+.study-mode-bg.is-glass .study-mode-bg-art {
+  transform: scale(1.04);
+  filter: blur(var(--study-bg-blur, 4px)) saturate(1.15);
+}
+.study-mode-bg-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(115deg, rgba(255, 255, 255, 0.28), transparent 32%, transparent 58%, rgba(255, 255, 255, 0.1));
+}
+.study-mode-bg.is-glass .study-mode-bg-sheen {
+  opacity: 0.85;
+}
 .study-mode-bg-blob {
   inset: auto;
   left: var(--blob-x, 20%);
@@ -3870,6 +4359,190 @@ html[data-study-theme] #study-mode-cluster {
   0% { transform: translate3d(0, 0, 0) scale(1); }
   50% { transform: translate3d(8%, -6%, 0) scale(1.08); }
   100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+#study-mode-focus .study-mode-stage {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: min(680px, calc(100% - 48px));
+}
+#study-mode-focus .study-mode-timer-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+#study-mode-focus.is-glass .study-mode-timer-card,
+#study-mode-focus.is-glass .study-mode-player,
+#study-mode-widget.is-glass .study-mode-card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.05) 46%, rgba(255, 255, 255, 0.08));
+  backdrop-filter: blur(14px) saturate(1.5);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px rgba(0, 0, 0, 0.22);
+}
+#study-mode-focus.is-glass .study-mode-timer-card {
+  border-radius: 32px;
+  padding: 28px 36px 22px;
+}
+#study-mode-focus .study-mode-clock {
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.28);
+}
+.study-mode-player {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(520px, 100%);
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border-radius: 22px;
+  background: rgba(0, 0, 0, 0.32);
+  color: var(--study-text, #fff);
+}
+.study-mode-player[hidden] {
+  display: none;
+}
+.study-mode-track {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.study-mode-cover {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  object-fit: cover;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+}
+.study-mode-track-names {
+  min-width: 0;
+}
+.study-mode-track-title,
+.study-mode-track-artist {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.study-mode-track-title {
+  font-weight: 700;
+}
+.study-mode-track-artist {
+  color: var(--study-muted, rgba(255, 255, 255, 0.75));
+  font-size: 12px;
+}
+.study-mode-transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.study-mode-player button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.study-mode-player button svg {
+  width: 16px;
+  height: 16px;
+}
+.study-mode-player button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.study-mode-player button:focus-visible {
+  outline: 2px solid var(--study-accent, #1ed760);
+  outline-offset: 2px;
+}
+.study-mode-player button[aria-pressed="true"] {
+  color: var(--study-accent, #1ed760);
+}
+.study-mode-player button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.study-mode-player .study-mode-play {
+  width: 44px;
+  height: 44px;
+  background: var(--study-text, #fff);
+  color: var(--study-bg, #111);
+}
+.study-mode-times {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.study-mode-seek {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  touch-action: none;
+}
+.study-mode-seek span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-radius: inherit;
+  background: var(--study-text, #fff);
+}
+.study-mode-seek:focus-visible {
+  outline: 2px solid var(--study-accent, #1ed760);
+  outline-offset: 3px;
+}
+.study-mode-volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.study-mode-volume input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--study-text, #fff);
+}
+#study-mode-widget .study-mode-player {
+  width: 100%;
+  padding: 8px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+#study-mode-widget .study-mode-player button {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  background: transparent;
+}
+#study-mode-widget .study-mode-player button[aria-pressed="true"] {
+  background: transparent;
+  color: var(--study-accent, #1ed760);
+}
+#study-mode-widget .study-mode-player .study-mode-play {
+  background: var(--study-text, #fff);
+  color: var(--study-bg, #111);
+}
+#study-mode-widget .study-mode-cover {
+  width: 36px;
+  height: 36px;
 }
 @media (prefers-reduced-motion: reduce) {
   .study-mode-bg.is-moving .study-mode-bg-blob,
@@ -3922,6 +4595,7 @@ html[data-study-theme] #study-mode-cluster {
       controller.updateSettings({ timerSizeMode: mode, timerScale: scale });
       render();
     };
+    const music = createMusicPort();
     const focus = mountFocusScreen(document, {
       onToggle: () => {
         controller.toggle();
@@ -3937,7 +4611,7 @@ html[data-study-theme] #study-mode-cluster {
         endTimelapse();
         render();
       }
-    });
+    }, music);
     const panel = createPanel({
       getView: () => controller.view(),
       save: (input) => {
@@ -4008,7 +4682,7 @@ html[data-study-theme] #study-mode-cluster {
       onSize: (mode) => applySize(mode, PRESET_SCALE[mode])
     };
     const cluster = mountTimerCluster(document, handlers);
-    const widget = mountStudyWidget(document, handlers);
+    const widget = mountStudyWidget(document, handlers, music);
     const render = () => {
       const view = controller.view();
       const settings = controller.getSettings();

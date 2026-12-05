@@ -2,9 +2,16 @@ interface SpicetifyPlayerState {
   context?: { uri?: string };
   item?: {
     uri?: string;
+    name?: string;
     album?: { uri?: string };
+    artists?: { name?: string }[];
+    duration?: { milliseconds?: number };
     images?: { url?: string }[];
     metadata?: {
+      title?: string;
+      artist_name?: string;
+      album_artist_name?: string;
+      duration?: string;
       image_url?: string;
       image_large_url?: string;
       image_xlarge_url?: string;
@@ -39,6 +46,13 @@ interface SpicetifyGlobal {
     data?: SpicetifyPlayerState | null;
     playUri: (uri: string, context?: Record<string, unknown>, options?: Record<string, unknown>) => Promise<void>;
     isPlaying?: () => boolean;
+    next?: () => void;
+    back?: () => void;
+    getDuration?: () => number;
+    getShuffle?: () => boolean;
+    setShuffle?: (state: boolean) => void;
+    getRepeat?: () => number;
+    setRepeat?: (mode: number) => void;
     play: () => void;
     pause: () => void;
     seek: (position: number) => void;
@@ -51,6 +65,10 @@ interface SpicetifyGlobal {
   Platform?: {
     RootlistAPI?: {
       getContents?: () => Promise<unknown>;
+    };
+    PlayerAPI?: {
+      toggleHeart?: () => Promise<boolean | void> | boolean | void;
+      getHeart?: () => Promise<boolean | void> | boolean | void;
     };
   };
   LocalStorage?: {

@@ -4,7 +4,7 @@ export const NUDGE_PX = 12;
 export const DRAG_THRESHOLD_PX = 4;
 
 export const COLLAPSED_NATURAL = 68;
-export const EXPANDED_NATURAL = { width: 300, height: 228 };
+export const EXPANDED_NATURAL = { width: 300, height: 420 };
 
 export interface Point {
   x: number;

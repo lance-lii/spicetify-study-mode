@@ -1,5 +1,5 @@
 import { PRESET_SCALE, parseTimerSizeMode, resolveTimerScale, TIMER_NATURAL_SIZE, clampTimerScale } from "../layout/size.js";
-import { parseBackgroundMotion } from "../theme/background.js";
+import { parseBackgroundMotion, parseBackgroundStyle } from "../theme/background.js";
 import { parseFloatingScope, parseTimerPlacement } from "./placement.js";
 import { mountDynamicBackground, type BackgroundFrame } from "./dynamic-bg.js";
 import type { PlaylistRef } from "../playlists/flatten.js";
@@ -142,6 +142,12 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
     <label>Background strength <span data-live="bg-strength"></span>
       <input data-field="backgroundIntensity" type="range" min="20" max="100" step="5" aria-label="Background strength">
     </label>
+    <label>Background style
+      <select data-field="backgroundStyle">
+        <option value="glass">Glass (cover visible)</option>
+        <option value="blur">Blur</option>
+      </select>
+    </label>
     <label>Background motion
       <select data-field="backgroundMotion">
         <option value="off">Still</option>
@@ -261,6 +267,7 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
   form.querySelector("[data-action='focus-screen']")?.addEventListener("click", () => deps.openFocus());
   form.querySelector("[data-field='dynamicBackground']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='backgroundMotion']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+  form.querySelector("[data-field='backgroundStyle']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='backgroundIntensity']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='timerPlacement']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='floatingScope']")?.addEventListener("change", () => deps.save(collectPartial(root)));
@@ -307,7 +314,7 @@ function paintLive(root: HTMLElement, view: StudyView, deps: PanelDeps): void {
     naturalHeight: TIMER_NATURAL_SIZE.panel.height,
   });
   root.style.setProperty("--study-timer-scale", String(scale));
-  for (const name of ["timerPlacement", "floatingScope"] as const) {
+  for (const name of ["timerPlacement", "floatingScope", "backgroundStyle", "backgroundMotion"] as const) {
     const select = field(root, name);
     if (select instanceof HTMLSelectElement && document.activeElement !== select) {
       select.value = view.settings[name];
@@ -401,6 +408,7 @@ function fillSettings(root: HTMLElement, settings: Settings): void {
   setChecked(root, "dynamicBackground", settings.dynamicBackground);
   setValue(root, "backgroundIntensity", String(settings.backgroundIntensity));
   setValue(root, "backgroundMotion", settings.backgroundMotion);
+  setValue(root, "backgroundStyle", settings.backgroundStyle);
   setValue(root, "timelapseIntervalSec", String(settings.timelapseIntervalSec));
   setValue(root, "timelapseFps", String(settings.timelapseFps));
   setValue(root, "timelapseTargetSec", String(settings.timelapseTargetSec));
@@ -472,6 +480,7 @@ function collectSettings(root: HTMLElement): { ok: true; value: Partial<Settings
       dynamicBackground: readChecked(root, "dynamicBackground"),
       backgroundIntensity: readNumber(root, "backgroundIntensity"),
       backgroundMotion: parseBackgroundMotion(readValue(root, "backgroundMotion")),
+      backgroundStyle: parseBackgroundStyle(readValue(root, "backgroundStyle")),
       timelapseEnabled: readChecked(root, "timelapseEnabled"),
       timelapseIntervalSec: readNumber(root, "timelapseIntervalSec"),
       timelapseFps: readNumber(root, "timelapseFps"),

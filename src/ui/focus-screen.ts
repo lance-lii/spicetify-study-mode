@@ -1,6 +1,8 @@
+import type { MusicPort } from "../platform/music.js";
 import type { TimerView } from "../timer/view.js";
 import { mountDynamicBackground, type BackgroundFrame } from "./dynamic-bg.js";
 import { ICONS } from "./icons.js";
+import { mountNowPlaying } from "./now-playing.js";
 
 export interface FocusScreen {
   toggle(): void;
@@ -16,7 +18,7 @@ export interface FocusScreenHandlers {
   onReset: () => void;
 }
 
-export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): FocusScreen {
+export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers, music: MusicPort): FocusScreen {
   const screen = doc.createElement("div");
   screen.id = "study-mode-focus";
   screen.hidden = true;
@@ -44,7 +46,14 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
   exit.setAttribute("aria-label", "Exit focus timer");
 
   actions.append(toggle, skip, reset, fullscreen, exit);
-  screen.append(recording, phase, clock, actions);
+  const card = doc.createElement("div");
+  card.className = "study-mode-timer-card";
+  card.append(recording, phase, clock, actions);
+  const player = mountNowPlaying(doc, music);
+  const stage = doc.createElement("div");
+  stage.className = "study-mode-stage";
+  stage.append(card, player.element);
+  screen.append(stage);
   doc.body.append(screen);
   const background = mountDynamicBackground(screen);
 
@@ -98,7 +107,11 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
         visible: open,
         motion: flags?.background?.motion ?? "calm",
         intensity: flags?.background?.intensity ?? 70,
+        style: flags?.background?.style ?? "glass",
       });
+      const glass = (flags?.background?.style ?? "glass") === "glass";
+      screen.classList.toggle("is-glass", glass);
+      player.update(open);
       const isRecording = flags?.recording === true;
       recording.hidden = !isRecording;
       screen.classList.toggle("is-recording", isRecording);
@@ -118,6 +131,7 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
     },
     isOpen: () => open,
     destroy() {
+      player.destroy();
       background.destroy();
       doc.removeEventListener("keydown", onKey);
       doc.removeEventListener("fullscreenchange", onFullscreenChange);
