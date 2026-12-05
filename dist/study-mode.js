@@ -202,6 +202,13 @@
     desktopNotifications: true,
     chime: true,
     adaptiveColors: true,
+    timelapseEnabled: false,
+    timelapseIntervalSec: 10,
+    timelapseFps: 12,
+    timelapseTargetSec: 0,
+    timelapseOverlayTime: true,
+    timelapseOverlayDate: true,
+    timelapseOverlayBlocks: true,
     timerSizeMode: "normal",
     timerScale: 1
   };
@@ -226,6 +233,13 @@
       desktopNotifications: readBoolean(source.desktopNotifications, DEFAULT_SETTINGS.desktopNotifications),
       chime: readBoolean(source.chime, DEFAULT_SETTINGS.chime),
       adaptiveColors: readBoolean(source.adaptiveColors, DEFAULT_SETTINGS.adaptiveColors),
+      timelapseEnabled: readBoolean(source.timelapseEnabled, DEFAULT_SETTINGS.timelapseEnabled),
+      timelapseIntervalSec: readNumber(source.timelapseIntervalSec, DEFAULT_SETTINGS.timelapseIntervalSec, 2, 120),
+      timelapseFps: readNumber(source.timelapseFps, DEFAULT_SETTINGS.timelapseFps, 1, 30),
+      timelapseTargetSec: readNumber(source.timelapseTargetSec, DEFAULT_SETTINGS.timelapseTargetSec, 0, 180),
+      timelapseOverlayTime: readBoolean(source.timelapseOverlayTime, DEFAULT_SETTINGS.timelapseOverlayTime),
+      timelapseOverlayDate: readBoolean(source.timelapseOverlayDate, DEFAULT_SETTINGS.timelapseOverlayDate),
+      timelapseOverlayBlocks: readBoolean(source.timelapseOverlayBlocks, DEFAULT_SETTINGS.timelapseOverlayBlocks),
       timerSizeMode: parseTimerSizeMode(source.timerSizeMode),
       timerScale: clampTimerScale(
         typeof source.timerScale === "number" ? source.timerScale : typeof source.timerScale === "string" ? Number(source.timerScale) : DEFAULT_SETTINGS.timerScale
@@ -1120,7 +1134,11 @@
     phase.className = "study-mode-phase";
     const readout = doc.createElement("span");
     readout.className = "study-mode-readout";
-    toggle.append(icon, phase, readout);
+    const recording = doc.createElement("span");
+    recording.className = "study-mode-rec";
+    recording.hidden = true;
+    recording.textContent = "REC";
+    toggle.append(icon, phase, readout, recording);
     const resize = doc.createElement("div");
     resize.className = "study-mode-resize";
     resize.tabIndex = 0;
@@ -1172,6 +1190,9 @@
     return {
       update(view, sizing) {
         const host = findLyricsHost(doc);
+        const isRecording = sizing?.recording === true;
+        recording.hidden = !isRecording;
+        badge.classList.toggle("is-recording", isRecording);
         if (!host) {
           badge.hidden = true;
           badge.dataset.surface = "none";
@@ -1516,6 +1537,537 @@
     return null;
   }
 
+  // src/timelapse/budget.ts
+  var MAX_TIMELAPSE_FRAMES = 720;
+  var MAX_TIMELAPSE_BYTES = 48 * 1024 * 1024;
+  function fitFrameSize(width, height, maxWidth = 640, maxHeight = 360) {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      return { width: maxWidth, height: maxHeight };
+    }
+    const scale = Math.min(1, maxWidth / width, maxHeight / height);
+    return {
+      width: Math.max(2, Math.round(width * scale / 2) * 2),
+      height: Math.max(2, Math.round(height * scale / 2) * 2)
+    };
+  }
+  function canStoreFrame(input) {
+    const maxFrames = input.maxFrames ?? MAX_TIMELAPSE_FRAMES;
+    const maxBytes = input.maxBytes ?? MAX_TIMELAPSE_BYTES;
+    if (input.nextBytes <= 0) return false;
+    if (input.frameCount >= maxFrames) return false;
+    return input.usedBytes + input.nextBytes <= maxBytes;
+  }
+
+  // src/timelapse/overlay.ts
+  function overlayLines(input) {
+    const lines = [];
+    if (input.showTime) lines.push(formatElapsed(input.focusElapsedMs));
+    if (input.showDate) lines.push(formatOverlayDate(input.capturedAt, input.timeZone ?? "UTC"));
+    if (input.showBlocks) lines.push(`Block ${Math.max(1, Math.round(input.blockNumber))}`);
+    return lines;
+  }
+  function formatElapsed(ms) {
+    const total = Math.max(0, Math.floor(ms / 1e3));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total % 3600 / 60);
+    const seconds = total % 60;
+    const mm = String(minutes).padStart(2, "0");
+    const ss = String(seconds).padStart(2, "0");
+    if (hours > 0) return `Focus ${hours}:${mm}:${ss}`;
+    return `Focus ${mm}:${ss}`;
+  }
+  function formatOverlayDate(epochMs, timeZone) {
+    const date = new Date(epochMs);
+    const day = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(date);
+    const time = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23"
+    }).format(date);
+    return `${day} ${time}`;
+  }
+
+  // src/timelapse/plan.ts
+  function planTimelapse(input) {
+    const fps = clamp(Math.round(input.fps) || 1, 1, 60);
+    if (input.frameCount <= 0) return { indices: [], fps, durationSec: 0 };
+    const target = input.targetDurationSec > 0 ? input.targetDurationSec : 0;
+    const count = target > 0 ? Math.max(1, Math.min(input.frameCount, Math.round(target * fps))) : input.frameCount;
+    const indices = sampleIndices(input.frameCount, count);
+    return { indices, fps, durationSec: indices.length / fps };
+  }
+  function preferredVideoMime(isSupported) {
+    const options = [
+      { mimeType: "video/webm;codecs=vp9", extension: "webm" },
+      { mimeType: "video/webm;codecs=vp8", extension: "webm" },
+      { mimeType: "video/webm", extension: "webm" },
+      { mimeType: "video/mp4", extension: "mp4" }
+    ];
+    return options.find((option) => isSupported(option.mimeType)) ?? null;
+  }
+  function sampleIndices(total, count) {
+    if (count >= total) return Array.from({ length: total }, (_, index) => index);
+    if (count <= 1) return [0];
+    const indices = [];
+    for (let index = 0; index < count; index += 1) {
+      indices.push(Math.round(index * (total - 1) / (count - 1)));
+    }
+    return indices;
+  }
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  // src/timelapse/schedule.ts
+  function shouldCaptureFrame(input) {
+    if (!input.enabled) return false;
+    if (input.phase !== "focus" || input.status !== "running") return false;
+    if (input.blockStartedAt != null && input.blockStartedAt !== input.lastSeenBlockStart) return true;
+    if (input.lastCaptureAt == null) return true;
+    return input.now - input.lastCaptureAt >= Math.max(1, input.intervalMs);
+  }
+  function cameraWanted(input) {
+    return input.enabled && input.phase === "focus" && input.status === "running";
+  }
+  function shouldAttemptCamera(lastFailureAt, now, cooldownMs = 2e4) {
+    if (lastFailureAt == null) return true;
+    return now - lastFailureAt >= cooldownMs;
+  }
+
+  // src/timelapse/errors.ts
+  function detectCameraPlatform(userAgent) {
+    if (/Mac OS X|Macintosh/i.test(userAgent)) return "mac";
+    if (/Windows/i.test(userAgent)) return "windows";
+    if (/Linux/i.test(userAgent)) return "linux";
+    return "other";
+  }
+  function describeCameraError(input) {
+    const platform = input.platform ?? "other";
+    if (input.mediaDevicesMissing) {
+      return {
+        code: "Unavailable",
+        title: "Camera API unavailable",
+        body: "This Spotify window does not expose navigator.mediaDevices.getUserMedia, so a timelapse cannot start. The study timer is unaffected."
+      };
+    }
+    const name = input.name ?? "";
+    switch (name) {
+      case "NotAllowedError":
+      case "PermissionDeniedError":
+        return { code: name, title: "Camera blocked", body: deniedMessage(platform) };
+      case "NotFoundError":
+      case "DevicesNotFoundError":
+        return {
+          code: name,
+          title: "No camera found",
+          body: "No camera is connected or enabled. Plug one in, or leave the timelapse off. The study timer is unaffected."
+        };
+      case "NotReadableError":
+      case "TrackStartError":
+        return {
+          code: name,
+          title: "Camera is busy",
+          body: "Another app is using the camera, so Spotify could not open it. Close that app and try Test camera again. The study timer is unaffected."
+        };
+      case "OverconstrainedError":
+        return {
+          code: name,
+          title: "Camera mode rejected",
+          body: "The camera refused the requested resolution. Try Test camera again. The study timer is unaffected."
+        };
+      case "SecurityError":
+        return {
+          code: name,
+          title: "Camera blocked by Spotify",
+          body: "Spotify's embedded browser refused camera access before a device could open. The study timer is unaffected."
+        };
+      case "AbortError":
+        return {
+          code: name,
+          title: "Camera request cancelled",
+          body: "The camera request was cancelled before it finished. Try Test camera again. The study timer is unaffected."
+        };
+      default:
+        return {
+          code: name || "Unknown",
+          title: "Camera failed",
+          body: name ? `The camera failed (${name}). The study timer is unaffected.` : "The camera failed. The study timer is unaffected."
+        };
+    }
+  }
+  function timelapseStatusText(input) {
+    if (!input.enabled) {
+      return input.ready ? "Timelapse is off. A video is ready to save." : "Timelapse is off. The camera stays closed.";
+    }
+    if (input.errorTitle) return input.errorTitle;
+    if (input.full) return `Frame buffer is full (${input.frames} frames). Save the timelapse to record more.`;
+    if (input.recording) return `Recording \xB7 ${input.frames} frame${input.frames === 1 ? "" : "s"}`;
+    if (input.frames > 0) return `Camera closed \xB7 ${input.frames} frame${input.frames === 1 ? "" : "s"} kept for this session`;
+    if (input.ready) return "A timelapse video is ready to save.";
+    return "Camera closed. It opens only while a focus block is running.";
+  }
+  function deniedMessage(platform) {
+    if (platform === "mac") {
+      return "macOS denied the camera (NotAllowedError). Open System Settings \u2192 Privacy & Security \u2192 Camera. If Spotify is listed, turn it on and click Test camera again. If Spotify is not listed, this Spotify build is not allowed to ask: macOS only shows that switch for apps signed with the camera entitlement (com.apple.security.device.camera), and a Spicetify extension cannot add it. Leave the timelapse off. Do not re-sign Spotify to force the entitlement; that breaks its signature and updates. The study timer keeps running.";
+    }
+    if (platform === "windows") {
+      return "Windows denied the camera (NotAllowedError). Open Settings \u2192 Privacy & security \u2192 Camera, allow desktop apps, and allow Spotify. Then click Test camera again. The study timer keeps running.";
+    }
+    if (platform === "linux") {
+      return "The camera permission was denied (NotAllowedError). If a portal prompt appears, allow Spotify. Otherwise check the desktop camera permission for the Spotify process. The study timer keeps running.";
+    }
+    return "The camera permission was denied (NotAllowedError). Allow Spotify in the system camera settings, then try Test camera again. The study timer keeps running.";
+  }
+
+  // src/platform/camera.ts
+  async function openCameraStream() {
+    const platform = detectCameraPlatform(typeof navigator === "undefined" ? "" : navigator.userAgent);
+    const media = typeof navigator === "undefined" ? void 0 : navigator.mediaDevices;
+    if (!media?.getUserMedia) {
+      return { ok: false, error: describeCameraError({ mediaDevicesMissing: true, platform }) };
+    }
+    try {
+      const stream = await media.getUserMedia({
+        audio: false,
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 360 } }
+      });
+      return { ok: true, stream };
+    } catch (error) {
+      if (errorName(error) === "OverconstrainedError") {
+        try {
+          const stream = await media.getUserMedia({ audio: false, video: true });
+          return { ok: true, stream };
+        } catch (retry) {
+          return { ok: false, error: describeCameraError({ name: errorName(retry), platform }) };
+        }
+      }
+      return { ok: false, error: describeCameraError({ name: errorName(error), platform }) };
+    }
+  }
+  function stopStream(stream) {
+    stream?.getTracks().forEach((track) => {
+      track.stop();
+    });
+  }
+  function errorName(error) {
+    if (error && typeof error === "object" && "name" in error && typeof error.name === "string") return error.name;
+    return "";
+  }
+
+  // src/ui/download.ts
+  function downloadBlob(filename, blob) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+  function downloadText(filename, contents, mime) {
+    downloadBlob(filename, new Blob([contents], { type: mime }));
+  }
+
+  // src/platform/timelapse.ts
+  function createTimelapse(doc) {
+    const recordVideo = doc.createElement("video");
+    recordVideo.muted = true;
+    recordVideo.playsInline = true;
+    recordVideo.setAttribute("playsinline", "");
+    recordVideo.autoplay = true;
+    recordVideo.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;bottom:0;";
+    doc.body.append(recordVideo);
+    let stream = null;
+    let mode = "idle";
+    let preview = null;
+    let frames = [];
+    let usedBytes = 0;
+    let lastCaptureAt = null;
+    let lastSeenBlockStart = null;
+    let blockNumber = 0;
+    let lastFailureAt = null;
+    let error = null;
+    let ready2 = null;
+    let full = false;
+    let chain = Promise.resolve();
+    function enqueue(task) {
+      chain = chain.then(task).catch((failure) => {
+        console.error("[study-mode] timelapse", failure);
+      });
+    }
+    function release() {
+      stopStream(stream);
+      stream = null;
+      recordVideo.srcObject = null;
+      if (preview) preview.srcObject = null;
+      mode = "idle";
+    }
+    async function ensureRecordStream(now) {
+      if (stream && mode === "record") return true;
+      if (!shouldAttemptCamera(lastFailureAt, now)) return false;
+      if (mode === "preview") release();
+      const opened = await openCameraStream();
+      if (!opened.ok) {
+        const changed = error?.code !== opened.error.code;
+        error = opened.error;
+        lastFailureAt = now;
+        release();
+        if (changed) {
+          Spicetify?.showNotification?.(`${opened.error.title}. Open Study Mode settings for what to do next.`);
+        }
+        return false;
+      }
+      stream = opened.stream;
+      mode = "record";
+      recordVideo.srcObject = stream;
+      error = null;
+      lastFailureAt = null;
+      await recordVideo.play().catch(() => void 0);
+      return true;
+    }
+    async function capture(state, now) {
+      if (recordVideo.videoWidth <= 0 || recordVideo.videoHeight <= 0) return;
+      const size = fitFrameSize(recordVideo.videoWidth, recordVideo.videoHeight);
+      const canvas = doc.createElement("canvas");
+      canvas.width = size.width;
+      canvas.height = size.height;
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      context.drawImage(recordVideo, 0, 0, size.width, size.height);
+      const blob = await blobFromCanvas(canvas);
+      if (!blob) return;
+      if (!canStoreFrame({ frameCount: frames.length, usedBytes, nextBytes: blob.size })) {
+        full = true;
+        return;
+      }
+      if (state.blockStartedAt != null && state.blockStartedAt !== lastSeenBlockStart) blockNumber += 1;
+      frames.push({
+        blob,
+        width: size.width,
+        height: size.height,
+        capturedAt: now,
+        focusElapsedMs: Math.max(0, state.durationMs - remainingMs(state, now)),
+        blockNumber: Math.max(1, blockNumber)
+      });
+      usedBytes += blob.size;
+      lastCaptureAt = now;
+      lastSeenBlockStart = state.blockStartedAt;
+      full = false;
+    }
+    async function encode(settings) {
+      if (frames.length < 2) {
+        error = {
+          code: "TooFewFrames",
+          title: "Not enough frames",
+          body: "A timelapse needs at least two captured frames. Let a focus block run a bit longer, then save."
+        };
+        return;
+      }
+      const chosen = preferredVideoMime((mime) => {
+        try {
+          return typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(mime);
+        } catch {
+          return false;
+        }
+      });
+      if (!chosen || typeof MediaRecorder === "undefined") {
+        error = {
+          code: "NoRecorder",
+          title: "Cannot encode video",
+          body: "This Spotify build has no MediaRecorder support for webm or mp4. Frames are still in memory, but they cannot be saved as a video here."
+        };
+        return;
+      }
+      const plan = planTimelapse({
+        frameCount: frames.length,
+        fps: settings.timelapseFps,
+        targetDurationSec: settings.timelapseTargetSec
+      });
+      const selected = plan.indices.map((index) => frames[index]).filter((frame) => frame != null);
+      const first = selected[0];
+      if (!first) return;
+      const canvas = doc.createElement("canvas");
+      canvas.width = first.width;
+      canvas.height = first.height;
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      const canvasStream = canvas.captureStream(0);
+      const recorder = new MediaRecorder(canvasStream, { mimeType: chosen.mimeType });
+      const chunks = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+      const stopped = new Promise((resolve, reject) => {
+        recorder.onstop = () => resolve();
+        recorder.onerror = () => reject(new Error("MediaRecorder failed"));
+      });
+      recorder.start();
+      const holdMs = Math.max(20, Math.round(1e3 / plan.fps));
+      for (const frame of selected) {
+        const bitmap = await createImageBitmap(frame.blob);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        drawOverlay(
+          context,
+          overlayLines({
+            showTime: settings.timelapseOverlayTime,
+            showDate: settings.timelapseOverlayDate,
+            showBlocks: settings.timelapseOverlayBlocks,
+            focusElapsedMs: frame.focusElapsedMs,
+            capturedAt: frame.capturedAt,
+            blockNumber: frame.blockNumber
+          }),
+          canvas.width,
+          canvas.height
+        );
+        const track = canvasStream.getVideoTracks()[0];
+        track?.requestFrame?.();
+        await wait(holdMs);
+      }
+      recorder.stop();
+      await stopped;
+      stopStream(canvasStream);
+      ready2 = { blob: new Blob(chunks, { type: chosen.mimeType }), extension: chosen.extension };
+      frames = [];
+      usedBytes = 0;
+      full = false;
+      lastCaptureAt = null;
+      lastSeenBlockStart = null;
+      blockNumber = 0;
+      error = null;
+    }
+    return {
+      sync(state, settings, now) {
+        enqueue(async () => {
+          if (!cameraWanted({ enabled: settings.timelapseEnabled, phase: state.phase, status: state.status })) {
+            if (mode === "record") releaseRecordOnly();
+            return;
+          }
+          if (!shouldCaptureFrame({
+            enabled: true,
+            phase: state.phase,
+            status: state.status,
+            now,
+            lastCaptureAt,
+            blockStartedAt: state.blockStartedAt,
+            lastSeenBlockStart,
+            intervalMs: settings.timelapseIntervalSec * 1e3
+          })) {
+            return;
+          }
+          if (full) return;
+          const opened = await ensureRecordStream(now);
+          if (!opened) return;
+          await capture(state, now);
+        });
+      },
+      finish(settings) {
+        const run = chain.then(async () => {
+          releaseRecordOnly();
+          if (frames.length === 0) return;
+          await encode(settings);
+        });
+        chain = run.catch((failure) => {
+          console.error("[study-mode] timelapse encode failed", failure);
+          error = {
+            code: "EncodeFailed",
+            title: "Could not build the video",
+            body: "The frames are still in memory. Try Save timelapse again. The study timer is unaffected."
+          };
+        });
+        return chain;
+      },
+      async testCamera(video) {
+        stopStream(stream);
+        stream = null;
+        mode = "idle";
+        recordVideo.srcObject = null;
+        const opened = await openCameraStream();
+        if (!opened.ok) {
+          error = opened.error;
+          lastFailureAt = Date.now();
+          return opened;
+        }
+        stream = opened.stream;
+        mode = "preview";
+        preview = video;
+        video.srcObject = stream;
+        video.muted = true;
+        await video.play().catch(() => void 0);
+        error = null;
+        lastFailureAt = null;
+        return { ok: true };
+      },
+      stopPreview() {
+        if (mode !== "preview") {
+          if (preview) preview.srcObject = null;
+          preview = null;
+          return;
+        }
+        release();
+        preview = null;
+      },
+      async save(settings) {
+        await this.finish(settings);
+        if (!ready2) {
+          Spicetify?.showNotification?.(error?.body ?? "No timelapse video yet.");
+          return;
+        }
+        const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+        downloadBlob(`study-mode-timelapse-${stamp}.${ready2.extension}`, ready2.blob);
+      },
+      status() {
+        return {
+          recording: mode === "record",
+          frames: frames.length,
+          full,
+          ready: ready2 != null,
+          error
+        };
+      },
+      isRecording: () => mode === "record"
+    };
+    function releaseRecordOnly() {
+      if (mode === "preview") return;
+      stopStream(stream);
+      stream = null;
+      recordVideo.srcObject = null;
+      mode = "idle";
+    }
+  }
+  function blobFromCanvas(canvas) {
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.72);
+    });
+  }
+  function drawOverlay(context, lines, width, height) {
+    if (lines.length === 0) return;
+    context.save();
+    context.font = `${Math.max(14, Math.round(width / 28))}px sans-serif`;
+    context.textBaseline = "bottom";
+    context.fillStyle = "rgba(0, 0, 0, 0.45)";
+    const lineHeight = Math.max(18, Math.round(width / 24));
+    const boxHeight = lineHeight * lines.length + 16;
+    context.fillRect(0, height - boxHeight, width, boxHeight);
+    context.fillStyle = "#fff";
+    lines.forEach((line, index) => {
+      context.fillText(line, 12, height - 10 - (lines.length - 1 - index) * lineHeight);
+    });
+    context.restore();
+  }
+  function wait(ms) {
+    return new Promise((resolve) => {
+      window.setTimeout(resolve, ms);
+    });
+  }
+
   // src/ui/cluster.ts
   var HOST_SELECTORS = [
     ".main-nowPlayingBar-right > div",
@@ -1535,7 +2087,11 @@
     phase.className = "study-mode-phase";
     const readout = doc.createElement("span");
     readout.className = "study-mode-readout";
-    toggle.append(icon, phase, readout);
+    const recording = doc.createElement("span");
+    recording.className = "study-mode-rec";
+    recording.hidden = true;
+    recording.textContent = "REC";
+    toggle.append(icon, phase, readout, recording);
     const skip2 = iconButton2(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
     const reset2 = iconButton2(doc, "Reset the timer", ICONS.reset, handlers.onReset);
     const settings = iconButton2(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen);
@@ -1592,6 +2148,9 @@
           naturalHeight: TIMER_NATURAL_SIZE.cluster.height
         });
         cluster.style.setProperty("--study-timer-scale", String(scale));
+        const isRecording = sizing?.recording === true;
+        recording.hidden = !isRecording;
+        cluster.classList.toggle("is-recording", isRecording);
         cluster.dataset.phase = view.phase;
         cluster.dataset.status = view.status;
         cluster.classList.toggle("is-running", view.status === "running");
@@ -1644,6 +2203,10 @@
     screen.setAttribute("role", "dialog");
     screen.setAttribute("aria-modal", "true");
     screen.setAttribute("aria-label", "Focus timer");
+    const recording = doc.createElement("p");
+    recording.className = "study-mode-rec";
+    recording.hidden = true;
+    recording.textContent = "REC";
     const phase = doc.createElement("p");
     phase.className = "study-mode-phase";
     const clock = doc.createElement("p");
@@ -1658,7 +2221,7 @@
     const exit = actionButton(doc, () => close(), "Exit");
     exit.setAttribute("aria-label", "Exit focus timer");
     actions.append(toggle, skip2, reset2, fullscreen, exit);
-    screen.append(phase, clock, actions);
+    screen.append(recording, phase, clock, actions);
     doc.body.append(screen);
     let open = false;
     let previousFocus = null;
@@ -1693,7 +2256,11 @@
         else openScreen();
       },
       close,
-      update(view) {
+      update(view, flags) {
+        const isRecording = flags?.recording === true;
+        recording.hidden = !isRecording;
+        screen.classList.toggle("is-recording", isRecording);
+        screen.setAttribute("aria-label", isRecording ? "Focus timer, recording" : "Focus timer");
         phase.textContent = view.phaseLabel;
         clock.textContent = view.timeLabel;
         toggle.textContent = view.primaryLabel;
@@ -1736,19 +2303,6 @@
     }
   }
 
-  // src/ui/download.ts
-  function downloadText(filename, contents, mime) {
-    const blob = new Blob([contents], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-  }
-
   // src/ui/panel.ts
   function createPanel(deps) {
     let root = null;
@@ -1776,7 +2330,7 @@
       open,
       update(view) {
         if (!root?.isConnected) return;
-        paintLive(root, view);
+        paintLive(root, view, deps);
         const signature = view.week.map((day) => `${day.date}:${day.focusMs}`).join("|");
         if (signature !== weekSignature) {
           weekSignature = signature;
@@ -1847,6 +2401,24 @@
     <div class="study-mode-actions">
       <button type="button" data-action="focus-screen">Open focus screen</button>
     </div>
+    <h2>Timelapse</h2>
+    <p class="study-mode-note">Off unless you turn it on. Frames stay in memory on this computer and are never uploaded. The camera closes whenever a focus block is not running.</p>
+    <label class="study-mode-check"><input data-field="timelapseEnabled" type="checkbox"> Record a webcam timelapse during focus</label>
+    <div class="study-mode-grid">
+      ${numberField("timelapseIntervalSec", "Seconds between frames", 2, 120)}
+      ${numberField("timelapseFps", "Video frames per second", 1, 30)}
+      ${numberField("timelapseTargetSec", "Target length in seconds (0 keeps every frame)", 0, 180)}
+    </div>
+    <label class="study-mode-check"><input data-field="timelapseOverlayTime" type="checkbox"> Stamp focus time on each frame</label>
+    <label class="study-mode-check"><input data-field="timelapseOverlayDate" type="checkbox"> Stamp the date</label>
+    <label class="study-mode-check"><input data-field="timelapseOverlayBlocks" type="checkbox"> Stamp the block number</label>
+    <div class="study-mode-actions">
+      <button type="button" data-action="test-camera">Test camera</button>
+      <button type="button" data-action="stop-camera">Stop preview</button>
+      <button type="button" data-action="save-timelapse">Save timelapse</button>
+    </div>
+    <video data-camera-preview playsinline muted autoplay hidden></video>
+    <p class="study-mode-note" data-live="camera"></p>
     <div class="study-mode-actions">
       <button type="submit" class="study-mode-primary">Save settings</button>
     </div>
@@ -1854,7 +2426,7 @@
   `;
     root.append(form);
     fillSettings(root, view.settings);
-    paintLive(root, view);
+    paintLive(root, view, deps);
     paintChart(root.querySelector("[data-chart]"), view.week);
     hero.querySelector("[data-action='toggle']")?.addEventListener("click", () => deps.toggle());
     hero.querySelector("[data-action='skip']")?.addEventListener("click", () => deps.skip());
@@ -1870,6 +2442,34 @@
     });
     const ratio = form.querySelector("[data-field='volumeDipRatio']");
     ratio?.addEventListener("input", () => paintDip(root));
+    form.querySelector("[data-action='test-camera']")?.addEventListener("click", () => {
+      const video = root.querySelector("[data-camera-preview]");
+      const message = root.querySelector("[data-live='camera']");
+      if (!(video instanceof HTMLVideoElement)) return;
+      if (message) message.textContent = "Opening the camera\u2026";
+      void deps.testCamera(video).then((result) => {
+        if (!root.isConnected) {
+          deps.stopCameraPreview();
+          return;
+        }
+        video.hidden = !result.ok;
+        if (message) {
+          message.textContent = result.ok ? "Live preview. Stop preview when you are done. This does not record." : `${result.error.title}. ${result.error.body}`;
+        }
+      });
+    });
+    form.querySelector("[data-action='stop-camera']")?.addEventListener("click", () => {
+      deps.stopCameraPreview();
+      const video = root.querySelector("[data-camera-preview]");
+      if (video instanceof HTMLVideoElement) video.hidden = true;
+      const message = root.querySelector("[data-live='camera']");
+      if (message) message.textContent = "Preview stopped. The camera is closed.";
+    });
+    form.querySelector("[data-action='save-timelapse']")?.addEventListener("click", () => {
+      const message = root.querySelector("[data-live='camera']");
+      if (message) message.textContent = "Building the video\u2026";
+      void deps.saveTimelapse();
+    });
     form.querySelector("[data-field='timerSizeMode']")?.addEventListener("change", () => {
       const mode = parseTimerSizeMode(readValue(root, "timerSizeMode"));
       const scale = mode === "compact" || mode === "normal" || mode === "large" ? PRESET_SCALE[mode] : readNumber2(root, "timerScale");
@@ -1908,7 +2508,7 @@
     }
     return root;
   }
-  function paintLive(root, view) {
+  function paintLive(root, view, deps) {
     const scale = resolveTimerScale({
       mode: view.settings.timerSizeMode,
       customScale: view.settings.timerScale,
@@ -1934,6 +2534,20 @@
     setText(root, "count", `${view.sessionCount} session${view.sessionCount === 1 ? "" : "s"}`);
     const toggle = root.querySelector("[data-action='toggle']");
     if (toggle) toggle.textContent = view.timer.primaryLabel;
+    const status = deps.timelapseStatus();
+    const camera = root.querySelector("[data-live='camera']");
+    const previewOpen = root.querySelector("[data-camera-preview]");
+    const showingPreview = previewOpen instanceof HTMLVideoElement && previewOpen.srcObject != null;
+    if (camera && !showingPreview) {
+      camera.textContent = status.error ? `${status.error.title}. ${status.error.body}` : timelapseStatusText({
+        enabled: view.settings.timelapseEnabled,
+        recording: status.recording,
+        frames: status.frames,
+        full: status.full,
+        ready: status.ready,
+        errorTitle: null
+      });
+    }
     paintDip(root);
   }
   function paintDip(root) {
@@ -1975,6 +2589,13 @@
     setChecked(root, "desktopNotifications", settings.desktopNotifications);
     setChecked(root, "chime", settings.chime);
     setChecked(root, "adaptiveColors", settings.adaptiveColors);
+    setValue(root, "timelapseIntervalSec", String(settings.timelapseIntervalSec));
+    setValue(root, "timelapseFps", String(settings.timelapseFps));
+    setValue(root, "timelapseTargetSec", String(settings.timelapseTargetSec));
+    setChecked(root, "timelapseEnabled", settings.timelapseEnabled);
+    setChecked(root, "timelapseOverlayTime", settings.timelapseOverlayTime);
+    setChecked(root, "timelapseOverlayDate", settings.timelapseOverlayDate);
+    setChecked(root, "timelapseOverlayBlocks", settings.timelapseOverlayBlocks);
     setValue(root, "timerSizeMode", settings.timerSizeMode);
     setValue(root, "timerScale", String(settings.timerScale));
     paintDip(root);
@@ -2027,6 +2648,13 @@
         desktopNotifications: readChecked(root, "desktopNotifications"),
         chime: readChecked(root, "chime"),
         adaptiveColors: readChecked(root, "adaptiveColors"),
+        timelapseEnabled: readChecked(root, "timelapseEnabled"),
+        timelapseIntervalSec: readNumber2(root, "timelapseIntervalSec"),
+        timelapseFps: readNumber2(root, "timelapseFps"),
+        timelapseTargetSec: readNumber2(root, "timelapseTargetSec"),
+        timelapseOverlayTime: readChecked(root, "timelapseOverlayTime"),
+        timelapseOverlayDate: readChecked(root, "timelapseOverlayDate"),
+        timelapseOverlayBlocks: readChecked(root, "timelapseOverlayBlocks"),
         timerSizeMode: parseTimerSizeMode(readValue(root, "timerSizeMode")),
         timerScale: clampTimerScale(readNumber2(root, "timerScale"))
       }
@@ -2440,6 +3068,39 @@ html[data-study-theme] #study-mode-cluster {
   background: var(--study-accent, #1ed760);
   color: var(--study-on-accent, #000);
 }
+.study-mode-rec {
+  display: inline-flex;
+  align-items: center;
+  margin-left: calc(4px * var(--study-timer-scale, 1));
+  padding: calc(2px * var(--study-timer-scale, 1)) calc(5px * var(--study-timer-scale, 1));
+  border-radius: 999px;
+  background: #e91429;
+  color: #fff;
+  font-size: calc(9px * var(--study-timer-scale, 1));
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+#study-mode-focus .study-mode-rec {
+  margin: 0;
+  padding: 8px 14px;
+  font-size: clamp(0.85rem, 2vw, 1.1rem);
+}
+.study-mode-rec[hidden] {
+  display: none;
+}
+#study-mode-panel video[data-camera-preview] {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  margin: 8px 0 4px;
+  border-radius: 12px;
+  background: #000;
+  object-fit: cover;
+}
+#study-mode-panel video[data-camera-preview][hidden] {
+  display: none;
+}
 `;
   function injectStyles(doc = document) {
     if (doc.getElementById("study-mode-styles")) return;
@@ -2473,6 +3134,12 @@ html[data-study-theme] #study-mode-cluster {
       notifier: createNotifier(),
       delay: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms))
     });
+    const timelapse = createTimelapse(document);
+    const endTimelapse = () => {
+      void timelapse.finish(controller.getSettings()).catch((error) => {
+        console.error("[study-mode] timelapse", error);
+      });
+    };
     const applySize = (mode, scale) => {
       controller.updateSettings({ timerSizeMode: mode, timerScale: scale });
       render();
@@ -2484,10 +3151,12 @@ html[data-study-theme] #study-mode-cluster {
       },
       onSkip: () => {
         controller.skip();
+        endTimelapse();
         render();
       },
       onReset: () => {
         controller.reset();
+        endTimelapse();
         render();
       }
     });
@@ -2503,10 +3172,12 @@ html[data-study-theme] #study-mode-cluster {
       },
       skip: () => {
         controller.skip();
+        endTimelapse();
         render();
       },
       reset: () => {
         controller.reset();
+        endTimelapse();
         render();
       },
       clearSessions: () => {
@@ -2516,6 +3187,12 @@ html[data-study-theme] #study-mode-cluster {
       exportCsv: () => controller.exportCsv(),
       exportJson: () => controller.exportJson(),
       loadPlaylists: fetchUserPlaylists,
+      timelapseStatus: () => timelapse.status(),
+      testCamera: (video) => timelapse.testCamera(video),
+      stopCameraPreview: () => timelapse.stopPreview(),
+      saveTimelapse: () => {
+        void timelapse.save(controller.getSettings());
+      },
       setTimerSize: applySize,
       openFocus: () => focus.toggle()
     });
@@ -2527,10 +3204,12 @@ html[data-study-theme] #study-mode-cluster {
       },
       onSkip: () => {
         controller.skip();
+        endTimelapse();
         render();
       },
       onReset: () => {
         controller.reset();
+        endTimelapse();
         render();
       },
       onOpen: () => {
@@ -2544,12 +3223,19 @@ html[data-study-theme] #study-mode-cluster {
     const lyrics = mountLyricsOverlay(document, handlers);
     const render = () => {
       const view = controller.view();
-      const sizing = { mode: view.settings.timerSizeMode, scale: view.settings.timerScale };
+      const settings = controller.getSettings();
+      try {
+        timelapse.sync(controller.getState(), settings, Date.now());
+      } catch (error) {
+        console.error("[study-mode] timelapse", error);
+      }
+      const recording = timelapse.isRecording();
+      const sizing = { mode: settings.timerSizeMode, scale: settings.timerScale, recording };
       cluster.update(view.timer, sizing);
       lyrics.update(view.timer, sizing);
-      focus.update(view.timer);
+      focus.update(view.timer, { recording });
       panel.update(view);
-      theme.sync(controller.getSettings().adaptiveColors);
+      theme.sync(settings.adaptiveColors);
     };
     try {
       Spicetify?.Player?.addEventListener("songchange", () => {

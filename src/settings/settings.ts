@@ -18,6 +18,17 @@ export interface Settings {
   chime: boolean;
   /** Tint the timer from the song. Off keeps the static Spotify theme. */
   adaptiveColors: boolean;
+  /** Webcam timelapse. Off until the user turns it on. */
+  timelapseEnabled: boolean;
+  /** Seconds between captured frames during a running focus block. */
+  timelapseIntervalSec: number;
+  /** Frames per second of the saved video. */
+  timelapseFps: number;
+  /** 0 keeps every frame. A positive value is the target video length in seconds. */
+  timelapseTargetSec: number;
+  timelapseOverlayTime: boolean;
+  timelapseOverlayDate: boolean;
+  timelapseOverlayBlocks: boolean;
   timerSizeMode: TimerSizeMode;
   /** Used when the mode is custom, and remembered when a preset is chosen. */
   timerScale: number;
@@ -37,6 +48,13 @@ export const DEFAULT_SETTINGS: Settings = {
   desktopNotifications: true,
   chime: true,
   adaptiveColors: true,
+  timelapseEnabled: false,
+  timelapseIntervalSec: 10,
+  timelapseFps: 12,
+  timelapseTargetSec: 0,
+  timelapseOverlayTime: true,
+  timelapseOverlayDate: true,
+  timelapseOverlayBlocks: true,
   timerSizeMode: "normal",
   timerScale: 1,
 };
@@ -62,6 +80,13 @@ export function sanitizeSettings(input: unknown): Settings {
     desktopNotifications: readBoolean(source.desktopNotifications, DEFAULT_SETTINGS.desktopNotifications),
     chime: readBoolean(source.chime, DEFAULT_SETTINGS.chime),
     adaptiveColors: readBoolean(source.adaptiveColors, DEFAULT_SETTINGS.adaptiveColors),
+    timelapseEnabled: readBoolean(source.timelapseEnabled, DEFAULT_SETTINGS.timelapseEnabled),
+    timelapseIntervalSec: readNumber(source.timelapseIntervalSec, DEFAULT_SETTINGS.timelapseIntervalSec, 2, 120),
+    timelapseFps: readNumber(source.timelapseFps, DEFAULT_SETTINGS.timelapseFps, 1, 30),
+    timelapseTargetSec: readNumber(source.timelapseTargetSec, DEFAULT_SETTINGS.timelapseTargetSec, 0, 180),
+    timelapseOverlayTime: readBoolean(source.timelapseOverlayTime, DEFAULT_SETTINGS.timelapseOverlayTime),
+    timelapseOverlayDate: readBoolean(source.timelapseOverlayDate, DEFAULT_SETTINGS.timelapseOverlayDate),
+    timelapseOverlayBlocks: readBoolean(source.timelapseOverlayBlocks, DEFAULT_SETTINGS.timelapseOverlayBlocks),
     timerSizeMode: parseTimerSizeMode(source.timerSizeMode),
     timerScale: clampTimerScale(
       typeof source.timerScale === "number"

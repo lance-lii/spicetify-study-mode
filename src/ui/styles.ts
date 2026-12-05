@@ -359,6 +359,39 @@ html[data-study-theme] #study-mode-cluster {
   background: var(--study-accent, #1ed760);
   color: var(--study-on-accent, #000);
 }
+.study-mode-rec {
+  display: inline-flex;
+  align-items: center;
+  margin-left: calc(4px * var(--study-timer-scale, 1));
+  padding: calc(2px * var(--study-timer-scale, 1)) calc(5px * var(--study-timer-scale, 1));
+  border-radius: 999px;
+  background: #e91429;
+  color: #fff;
+  font-size: calc(9px * var(--study-timer-scale, 1));
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+#study-mode-focus .study-mode-rec {
+  margin: 0;
+  padding: 8px 14px;
+  font-size: clamp(0.85rem, 2vw, 1.1rem);
+}
+.study-mode-rec[hidden] {
+  display: none;
+}
+#study-mode-panel video[data-camera-preview] {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  margin: 8px 0 4px;
+  border-radius: 12px;
+  background: #000;
+  object-fit: cover;
+}
+#study-mode-panel video[data-camera-preview][hidden] {
+  display: none;
+}
 `;
 
 export function injectStyles(doc: Document = document): void {

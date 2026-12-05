@@ -31,7 +31,11 @@ export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): Ly
   phase.className = "study-mode-phase";
   const readout = doc.createElement("span");
   readout.className = "study-mode-readout";
-  toggle.append(icon, phase, readout);
+  const recording = doc.createElement("span");
+  recording.className = "study-mode-rec";
+  recording.hidden = true;
+  recording.textContent = "REC";
+  toggle.append(icon, phase, readout, recording);
   const resize = doc.createElement("div");
   resize.className = "study-mode-resize";
   resize.tabIndex = 0;
@@ -85,6 +89,9 @@ export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): Ly
   return {
     update(view, sizing) {
       const host = findLyricsHost(doc);
+      const isRecording = sizing?.recording === true;
+      recording.hidden = !isRecording;
+      badge.classList.toggle("is-recording", isRecording);
       if (!host) {
         badge.hidden = true;
         badge.dataset.surface = "none";

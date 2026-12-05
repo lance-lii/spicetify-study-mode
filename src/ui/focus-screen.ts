@@ -4,7 +4,7 @@ import { ICONS } from "./icons.js";
 export interface FocusScreen {
   toggle(): void;
   close(): void;
-  update(view: TimerView): void;
+  update(view: TimerView, flags?: { recording?: boolean }): void;
   isOpen(): boolean;
   destroy(): void;
 }
@@ -23,6 +23,10 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
   screen.setAttribute("aria-modal", "true");
   screen.setAttribute("aria-label", "Focus timer");
 
+  const recording = doc.createElement("p");
+  recording.className = "study-mode-rec";
+  recording.hidden = true;
+  recording.textContent = "REC";
   const phase = doc.createElement("p");
   phase.className = "study-mode-phase";
   const clock = doc.createElement("p");
@@ -39,7 +43,7 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
   exit.setAttribute("aria-label", "Exit focus timer");
 
   actions.append(toggle, skip, reset, fullscreen, exit);
-  screen.append(phase, clock, actions);
+  screen.append(recording, phase, clock, actions);
   doc.body.append(screen);
 
   let open = false;
@@ -81,7 +85,11 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
       else openScreen();
     },
     close,
-    update(view) {
+    update(view, flags) {
+      const isRecording = flags?.recording === true;
+      recording.hidden = !isRecording;
+      screen.classList.toggle("is-recording", isRecording);
+      screen.setAttribute("aria-label", isRecording ? "Focus timer, recording" : "Focus timer");
       phase.textContent = view.phaseLabel;
       clock.textContent = view.timeLabel;
       toggle.textContent = view.primaryLabel;
