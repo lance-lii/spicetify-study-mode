@@ -1,5 +1,7 @@
 import { clampTimerScale, parseTimerSizeMode, type TimerSizeMode } from "../layout/size.js";
 import { clampBackgroundIntensity, parseBackgroundMotion, type BackgroundMotion } from "../theme/background.js";
+import { parseFloatingScope, parseTimerPlacement, type FloatingScope, type TimerPlacement } from "../ui/placement.js";
+import { parseWidgetAnchor } from "../ui/widget-geom.js";
 import type { TimerConfig } from "../timer/machine.js";
 import { normalizePlaylistUri } from "../playlists/uri.js";
 
@@ -33,11 +35,19 @@ export interface Settings {
   timerSizeMode: TimerSizeMode;
   /** Used when the mode is custom, and remembered when a preset is chosen. */
   timerScale: number;
-  /** Blurred cover and color blobs behind the focus screen, panel, and lyrics badge. */
+  /** Blurred cover and color blobs behind the focus screen, panel, and expanded widget. */
   dynamicBackground: boolean;
   /** 20–100. Higher is more of the cover and less of the scrim. */
   backgroundIntensity: number;
   backgroundMotion: BackgroundMotion;
+  /** Player bar cluster, or the draggable widget that replaces the lyrics pill. */
+  timerPlacement: TimerPlacement;
+  /** Where the floating widget is shown. Ignored when placement is the player bar. */
+  floatingScope: FloatingScope;
+  widgetExpanded: boolean;
+  /** 0–1, top-left within the on-screen area. 1,0 is the top-right corner. */
+  widgetX: number;
+  widgetY: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -66,6 +76,11 @@ export const DEFAULT_SETTINGS: Settings = {
   dynamicBackground: true,
   backgroundIntensity: 70,
   backgroundMotion: "calm",
+  timerPlacement: "floating",
+  floatingScope: "lyrics",
+  widgetExpanded: false,
+  widgetX: 1,
+  widgetY: 0,
 };
 
 export function sanitizeSettings(input: unknown): Settings {
@@ -106,6 +121,11 @@ export function sanitizeSettings(input: unknown): Settings {
           : DEFAULT_SETTINGS.backgroundIntensity,
     ),
     backgroundMotion: parseBackgroundMotion(source.backgroundMotion),
+    timerPlacement: parseTimerPlacement(source.timerPlacement),
+    floatingScope: parseFloatingScope(source.floatingScope),
+    widgetExpanded: readBoolean(source.widgetExpanded, DEFAULT_SETTINGS.widgetExpanded),
+    widgetX: parseWidgetAnchor(source.widgetX, source.widgetY).x,
+    widgetY: parseWidgetAnchor(source.widgetX, source.widgetY).y,
     timerScale: clampTimerScale(
       typeof source.timerScale === "number"
         ? source.timerScale

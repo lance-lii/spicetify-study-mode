@@ -1,5 +1,6 @@
 import { PRESET_SCALE, parseTimerSizeMode, resolveTimerScale, TIMER_NATURAL_SIZE, clampTimerScale } from "../layout/size.js";
 import { parseBackgroundMotion } from "../theme/background.js";
+import { parseFloatingScope, parseTimerPlacement } from "./placement.js";
 import { mountDynamicBackground, type BackgroundFrame } from "./dynamic-bg.js";
 import type { PlaylistRef } from "../playlists/flatten.js";
 import { normalizePlaylistUri } from "../playlists/uri.js";
@@ -148,6 +149,18 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
         <option value="flow">Flow</option>
       </select>
     </label>
+    <label>Timer placement
+      <select data-field="timerPlacement">
+        <option value="floating">Floating widget</option>
+        <option value="player-bar">Player bar</option>
+      </select>
+    </label>
+    <label>Show floating widget
+      <select data-field="floatingScope">
+        <option value="lyrics">On the lyrics view</option>
+        <option value="window">Everywhere</option>
+      </select>
+    </label>
     <label>Timer size
       <select data-field="timerSizeMode">
         <option value="compact">Compact</option>
@@ -249,6 +262,8 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
   form.querySelector("[data-field='dynamicBackground']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='backgroundMotion']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='backgroundIntensity']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+  form.querySelector("[data-field='timerPlacement']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+  form.querySelector("[data-field='floatingScope']")?.addEventListener("change", () => deps.save(collectPartial(root)));
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -292,6 +307,12 @@ function paintLive(root: HTMLElement, view: StudyView, deps: PanelDeps): void {
     naturalHeight: TIMER_NATURAL_SIZE.panel.height,
   });
   root.style.setProperty("--study-timer-scale", String(scale));
+  for (const name of ["timerPlacement", "floatingScope"] as const) {
+    const select = field(root, name);
+    if (select instanceof HTMLSelectElement && document.activeElement !== select) {
+      select.value = view.settings[name];
+    }
+  }
   const sizeSelect = field(root, "timerSizeMode");
   if (sizeSelect instanceof HTMLSelectElement && document.activeElement !== sizeSelect) {
     sizeSelect.value = view.settings.timerSizeMode;
@@ -388,6 +409,8 @@ function fillSettings(root: HTMLElement, settings: Settings): void {
   setChecked(root, "timelapseOverlayDate", settings.timelapseOverlayDate);
   setChecked(root, "timelapseOverlayBlocks", settings.timelapseOverlayBlocks);
   setValue(root, "timerSizeMode", settings.timerSizeMode);
+  setValue(root, "timerPlacement", settings.timerPlacement);
+  setValue(root, "floatingScope", settings.floatingScope);
   setValue(root, "timerScale", String(settings.timerScale));
   paintDip(root);
 }
@@ -457,6 +480,8 @@ function collectSettings(root: HTMLElement): { ok: true; value: Partial<Settings
       timelapseOverlayDate: readChecked(root, "timelapseOverlayDate"),
       timelapseOverlayBlocks: readChecked(root, "timelapseOverlayBlocks"),
       timerSizeMode: parseTimerSizeMode(readValue(root, "timerSizeMode")),
+      timerPlacement: parseTimerPlacement(readValue(root, "timerPlacement")),
+      floatingScope: parseFloatingScope(readValue(root, "floatingScope")),
       timerScale: clampTimerScale(readNumber(root, "timerScale")),
     },
   };

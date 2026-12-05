@@ -1,14 +1,46 @@
 /**
- * One compact timer per surface.
- * The lyrics badge replaces the player-bar cluster while lyrics are open.
- * The focus screen replaces both. The cluster is never parked on document.body.
+ * One timer at a time.
+ * Floating replaces the old lyrics pill. While the widget is up, the player-bar
+ * cluster stays hidden. The focus screen replaces both. The cluster never floats
+ * over the sidebar.
  */
-export function shouldShowCluster(input: { lyricsVisible: boolean; focusOpen: boolean }): boolean {
-  return !input.focusOpen && !input.lyricsVisible;
+export const TIMER_PLACEMENTS = ["player-bar", "floating"] as const;
+export type TimerPlacement = (typeof TIMER_PLACEMENTS)[number];
+
+export const FLOATING_SCOPES = ["lyrics", "window"] as const;
+export type FloatingScope = (typeof FLOATING_SCOPES)[number];
+
+export interface SurfaceInput {
+  lyricsVisible: boolean;
+  focusOpen: boolean;
+  placement?: TimerPlacement;
+  scope?: FloatingScope;
 }
 
-export function shouldShowLyricsBadge(input: { lyricsVisible: boolean; focusOpen: boolean }): boolean {
-  return input.lyricsVisible && !input.focusOpen;
+export function parseTimerPlacement(value: unknown): TimerPlacement {
+  return value === "player-bar" ? "player-bar" : "floating";
+}
+
+export function parseFloatingScope(value: unknown): FloatingScope {
+  return value === "window" ? "window" : "lyrics";
+}
+
+export function shouldShowCluster(input: SurfaceInput): boolean {
+  if (input.focusOpen) return false;
+  const placement = input.placement ?? "floating";
+  const scope = input.scope ?? "lyrics";
+  if (placement === "player-bar") return true;
+  if (scope === "window") return false;
+  return !input.lyricsVisible;
+}
+
+export function shouldShowWidget(input: SurfaceInput): boolean {
+  if (input.focusOpen) return false;
+  const placement = input.placement ?? "floating";
+  const scope = input.scope ?? "lyrics";
+  if (placement === "player-bar") return false;
+  if (scope === "window") return true;
+  return input.lyricsVisible;
 }
 
 export type ClusterPlacement = "hide" | "stay" | "attach";
