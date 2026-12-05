@@ -109,6 +109,7 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
     </label>
     <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
     <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
+    <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
     <div class="study-mode-actions">
       <button type="submit" class="study-mode-primary">Save settings</button>
     </div>
@@ -219,6 +220,7 @@ function fillSettings(root: HTMLElement, settings: Settings): void {
   setChecked(root, "volumeDipEnabled", settings.volumeDipEnabled);
   setChecked(root, "desktopNotifications", settings.desktopNotifications);
   setChecked(root, "chime", settings.chime);
+  setChecked(root, "adaptiveColors", settings.adaptiveColors);
   paintDip(root);
 }
 
@@ -270,6 +272,7 @@ function collectSettings(root: HTMLElement): { ok: true; value: Partial<Settings
       volumeDipRatio: readNumber(root, "volumeDipRatio"),
       desktopNotifications: readChecked(root, "desktopNotifications"),
       chime: readChecked(root, "chime"),
+      adaptiveColors: readChecked(root, "adaptiveColors"),
     },
   };
 }

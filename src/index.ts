@@ -3,6 +3,8 @@ import { fetchUserPlaylists } from "./platform/playlists.js";
 import { createSpotifyPlayback } from "./platform/playback.js";
 import { createNotifier } from "./platform/notify.js";
 import { createSpicetifyStore } from "./platform/store.js";
+import { mountLyricsOverlay } from "./lyrics/overlay.js";
+import { createThemeSync } from "./platform/theme.js";
 import { mountTimerCluster } from "./ui/cluster.js";
 import { createPanel } from "./ui/panel.js";
 import { injectStyles } from "./ui/styles.js";
@@ -61,7 +63,8 @@ function start(): void {
     loadPlaylists: fetchUserPlaylists,
   });
 
-  const cluster = mountTimerCluster(document, {
+  const theme = createThemeSync(document);
+  const handlers = {
     onToggle: () => {
       controller.toggle();
       render();
@@ -78,16 +81,23 @@ function start(): void {
       panel.open();
       render();
     },
-  });
+  };
+  const cluster = mountTimerCluster(document, handlers);
+  const lyrics = mountLyricsOverlay(document, handlers);
 
   const render = (): void => {
     const view = controller.view();
     cluster.update(view.timer);
+    lyrics.update(view.timer);
     panel.update(view);
+    theme.sync(controller.getSettings().adaptiveColors);
   };
 
   try {
-    Spicetify?.Player?.addEventListener("songchange", () => controller.captureBookmark());
+    Spicetify?.Player?.addEventListener("songchange", () => {
+      controller.captureBookmark();
+      theme.sync(controller.getSettings().adaptiveColors);
+    });
   } catch (error) {
     console.error("[study-mode] could not listen for track changes", error);
   }

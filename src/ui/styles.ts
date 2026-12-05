@@ -7,7 +7,8 @@ const CSS = `
   height: 32px;
   max-width: 100%;
   -webkit-app-region: no-drag;
-  color: var(--spice-subtext, #b3b3b3);
+  color: var(--study-muted, var(--spice-subtext, #b3b3b3));
+  transition: background-color 0.5s ease, color 0.5s ease;
 }
 #study-mode-cluster.study-mode-floating {
   position: fixed;
@@ -36,18 +37,23 @@ const CSS = `
   font: inherit;
 }
 #study-mode-cluster button:hover {
-  color: var(--spice-text, #fff);
+  color: var(--study-text, var(--spice-text, #fff));
   background: rgba(255, 255, 255, 0.08);
 }
 #study-mode-cluster button:focus-visible {
-  outline: 2px solid var(--spice-button, #1ed760);
+  outline: 2px solid var(--study-accent, var(--spice-button, #1ed760));
   outline-offset: 1px;
 }
+html[data-study-theme] #study-mode-cluster {
+  background: color-mix(in srgb, var(--study-bg) 82%, transparent);
+  color: var(--study-text);
+  border-radius: 999px;
+}
 #study-mode-cluster.is-running {
-  color: var(--spice-text, #fff);
+  color: var(--study-text, var(--spice-text, #fff));
 }
 #study-mode-cluster.is-running .study-mode-readout {
-  color: var(--spice-button, #1ed760);
+  color: var(--study-accent, var(--spice-button, #1ed760));
 }
 #study-mode-cluster .study-mode-readout,
 #study-mode-cluster .study-mode-phase {
@@ -57,7 +63,7 @@ const CSS = `
 #study-mode-cluster .study-mode-readout {
   font-size: 13px;
   font-weight: 700;
-  color: var(--spice-text, #fff);
+  color: var(--study-text, var(--spice-text, #fff));
 }
 #study-mode-cluster .study-mode-phase {
   font-size: 10px;
@@ -71,7 +77,7 @@ const CSS = `
 }
 
 #study-mode-panel {
-  color: var(--spice-text, #fff);
+  color: var(--study-text, var(--spice-text, #fff));
   font-size: 14px;
   line-height: 1.4;
   max-width: 560px;
@@ -82,7 +88,7 @@ const CSS = `
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--spice-subtext, #b3b3b3);
+  color: var(--study-muted, var(--spice-subtext, #b3b3b3));
 }
 #study-mode-panel p {
   margin: 0 0 8px;
@@ -93,7 +99,7 @@ const CSS = `
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--spice-subtext, #b3b3b3);
+  color: var(--study-accent, var(--spice-subtext, #b3b3b3));
 }
 #study-mode-panel .study-mode-clock {
   margin: 2px 0 12px;
@@ -102,6 +108,8 @@ const CSS = `
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
   line-height: 0.95;
+  color: var(--study-text, inherit);
+  transition: color 0.5s ease;
 }
 #study-mode-panel .study-mode-actions,
 #study-mode-panel .study-mode-exports {
@@ -124,8 +132,9 @@ const CSS = `
   background: rgba(255, 255, 255, 0.14);
 }
 #study-mode-panel .study-mode-primary {
-  background: var(--spice-button, #1ed760);
-  color: var(--spice-button-text, #000);
+  background: var(--study-accent, var(--spice-button, #1ed760));
+  color: var(--study-on-accent, var(--spice-button-text, #000));
+  transition: background-color 0.5s ease, color 0.5s ease;
 }
 #study-mode-panel .study-mode-grid {
   display: grid;
@@ -162,14 +171,14 @@ const CSS = `
 }
 #study-mode-panel input[type="range"] {
   width: 100%;
-  accent-color: var(--spice-button, #1ed760);
+  accent-color: var(--study-accent, var(--spice-button, #1ed760));
 }
 #study-mode-panel .study-mode-error {
   min-height: 1.2em;
   color: var(--spice-notification-error, #f3727f);
 }
 #study-mode-panel .study-mode-saved {
-  color: var(--spice-button, #1ed760);
+  color: var(--study-accent, var(--spice-button, #1ed760));
 }
 #study-mode-panel .study-mode-chart {
   display: grid;
@@ -196,7 +205,8 @@ const CSS = `
 #study-mode-panel .study-mode-bar {
   width: 100%;
   border-radius: 6px 6px 0 0;
-  background: var(--spice-button, #1ed760);
+  background: var(--study-accent, var(--spice-button, #1ed760));
+  transition: background-color 0.5s ease;
 }
 #study-mode-panel .study-mode-note {
   color: var(--spice-subtext, #b3b3b3);
@@ -209,6 +219,66 @@ const CSS = `
   #study-mode-panel .study-mode-clock {
     font-size: 48px;
   }
+}
+
+#study-mode-lyrics {
+  position: absolute;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100vw - 24px);
+  padding: 4px 6px 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--study-accent, #1ed760) 65%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--study-bg, #121212) 78%, transparent);
+  color: var(--study-text, #fff);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(16px);
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+  transition: background-color 0.5s ease, color 0.5s ease, border-color 0.5s ease, top 0.2s ease, right 0.2s ease;
+}
+#study-mode-lyrics[hidden] {
+  display: none;
+}
+#study-mode-lyrics button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+#study-mode-lyrics button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+#study-mode-lyrics button:focus-visible {
+  outline: 2px solid var(--study-accent, #1ed760);
+  outline-offset: 1px;
+}
+#study-mode-lyrics .study-mode-phase {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--study-muted, rgba(255, 255, 255, 0.72));
+}
+#study-mode-lyrics .study-mode-readout {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--study-accent, #fff);
+}
+#study-mode-lyrics svg {
+  display: block;
 }
 `;
 

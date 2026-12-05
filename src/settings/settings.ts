@@ -15,6 +15,8 @@ export interface Settings {
   volumeDipHoldMs: number;
   desktopNotifications: boolean;
   chime: boolean;
+  /** Tint the timer from the song. Off keeps the static Spotify theme. */
+  adaptiveColors: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -30,6 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
   volumeDipHoldMs: 1200,
   desktopNotifications: true,
   chime: true,
+  adaptiveColors: true,
 };
 
 export function sanitizeSettings(input: unknown): Settings {
@@ -52,6 +55,7 @@ export function sanitizeSettings(input: unknown): Settings {
     volumeDipHoldMs: readNumber(source.volumeDipHoldMs, DEFAULT_SETTINGS.volumeDipHoldMs, 200, 5000),
     desktopNotifications: readBoolean(source.desktopNotifications, DEFAULT_SETTINGS.desktopNotifications),
     chime: readBoolean(source.chime, DEFAULT_SETTINGS.chime),
+    adaptiveColors: readBoolean(source.adaptiveColors, DEFAULT_SETTINGS.adaptiveColors),
   };
 }
 

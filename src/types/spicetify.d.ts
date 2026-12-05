@@ -1,7 +1,32 @@
 interface SpicetifyPlayerState {
   context?: { uri?: string };
-  item?: { uri?: string };
+  item?: {
+    uri?: string;
+    album?: { uri?: string };
+    images?: { url?: string }[];
+    metadata?: {
+      image_url?: string;
+      image_large_url?: string;
+      image_xlarge_url?: string;
+    };
+  };
   positionAsOfTimestamp?: number;
+}
+
+interface SpicetifyColorSet {
+  VIBRANT?: string;
+  LIGHT_VIBRANT?: string;
+  DARK_VIBRANT?: string;
+  DESATURATED?: string;
+  PROMINENT?: string;
+  VIBRANT_NON_ALARMING?: string;
+}
+
+interface SpicetifyExtractedColor {
+  hex?: string;
+  red?: number;
+  green?: number;
+  blue?: number;
 }
 
 interface SpicetifyButton {
@@ -64,6 +89,10 @@ interface SpicetifyGlobal {
     ) => SpicetifyButton;
   };
   React?: { isValidElement?: (value: unknown) => boolean };
+  colorExtractor?: (uri: string) => Promise<SpicetifyColorSet | null>;
+  extractColorPreset?: (image: string | string[]) => Promise<
+    { colorRaw?: SpicetifyExtractedColor | string; colorLight?: SpicetifyExtractedColor | string; colorDark?: SpicetifyExtractedColor | string; isFallback?: boolean }[]
+  >;
   showNotification?: (message: string, isError?: boolean, msTimeout?: number) => void;
   SVGIcons?: Record<string, string>;
   Tippy?: (element: Element, props: { content: string }) => { setContent: (content: string) => void };
