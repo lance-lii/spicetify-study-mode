@@ -1,11 +1,14 @@
+import type { MusicPort } from "../platform/music.js";
 import type { TimerView } from "../timer/view.js";
 import { mountDynamicBackground, type BackgroundFrame } from "./dynamic-bg.js";
 import { ICONS } from "./icons.js";
+import { mountLyricPanel, type LyricFeed } from "./lyric-panel.js";
+import { mountNowPlaying } from "./now-playing.js";
 
 export interface FocusScreen {
   toggle(): void;
   close(): void;
-  update(view: TimerView, flags?: { recording?: boolean; background?: BackgroundFrame }): void;
+  update(view: TimerView, flags?: { recording?: boolean; background?: BackgroundFrame; lyrics?: LyricFeed }): void;
   isOpen(): boolean;
   destroy(): void;
 }
@@ -14,9 +17,10 @@ export interface FocusScreenHandlers {
   onToggle: () => void;
   onSkip: () => void;
   onReset: () => void;
+  onLyrics: () => void;
 }
 
-export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): FocusScreen {
+export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers, music: MusicPort): FocusScreen {
   const screen = doc.createElement("div");
   screen.id = "study-mode-focus";
   screen.hidden = true;
@@ -38,13 +42,26 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
   const toggle = actionButton(doc, handlers.onToggle, "Start");
   const skip = actionButton(doc, handlers.onSkip, "Skip");
   const reset = actionButton(doc, handlers.onReset, "Reset");
+  const lyricsButton = actionButton(doc, handlers.onLyrics, "Lyrics");
+  lyricsButton.setAttribute("aria-pressed", "false");
   const fullscreen = actionButton(doc, () => void toggleDocumentFullscreen(screen), "Full screen");
   fullscreen.setAttribute("aria-label", "Toggle document full screen");
   const exit = actionButton(doc, () => close(), "Exit");
   exit.setAttribute("aria-label", "Exit focus timer");
 
-  actions.append(toggle, skip, reset, fullscreen, exit);
-  screen.append(recording, phase, clock, actions);
+  actions.append(toggle, skip, reset, lyricsButton, fullscreen, exit);
+  const card = doc.createElement("div");
+  card.className = "study-mode-timer-card";
+  card.append(recording, phase, clock, actions);
+  const player = mountNowPlaying(doc, music);
+  const lyrics = mountLyricPanel(doc, (positionMs) => music.seek(positionMs));
+  const main = doc.createElement("div");
+  main.className = "study-mode-focus-main";
+  main.append(card, player.element);
+  const stage = doc.createElement("div");
+  stage.className = "study-mode-stage";
+  stage.append(main, lyrics.element);
+  screen.append(stage);
   doc.body.append(screen);
   const background = mountDynamicBackground(screen);
 
@@ -98,6 +115,23 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
         visible: open,
         motion: flags?.background?.motion ?? "calm",
         intensity: flags?.background?.intensity ?? 70,
+        style: flags?.background?.style ?? "glass",
+      });
+      const glass = (flags?.background?.style ?? "glass") === "glass";
+      screen.classList.toggle("is-glass", glass);
+      player.update(open);
+      const lyricFeed = flags?.lyrics;
+      const lyricsOn = open && lyricFeed?.show === true;
+      screen.classList.toggle("is-lyrics", lyricsOn);
+      lyricsButton.setAttribute("aria-pressed", lyricFeed?.show === true ? "true" : "false");
+      lyrics.update({
+        show: lyricFeed?.show === true,
+        visible: lyricsOn,
+        status: lyricFeed?.status ?? "idle",
+        page: lyricFeed?.page ?? { sync: "none", lines: [], provider: "" },
+        positionMs: lyricFeed?.positionMs ?? 0,
+        reducedMotion: lyricFeed?.reducedMotion === true,
+        trackUri: lyricFeed?.trackUri ?? "",
       });
       const isRecording = flags?.recording === true;
       recording.hidden = !isRecording;
@@ -118,6 +152,8 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
     },
     isOpen: () => open,
     destroy() {
+      player.destroy();
+      lyrics.destroy();
       background.destroy();
       doc.removeEventListener("keydown", onKey);
       doc.removeEventListener("fullscreenchange", onFullscreenChange);

@@ -1,6 +1,9 @@
 export const BACKGROUND_MOTIONS = ["off", "calm", "flow"] as const;
 export type BackgroundMotion = (typeof BACKGROUND_MOTIONS)[number];
 
+export const BACKGROUND_STYLES = ["glass", "blur"] as const;
+export type BackgroundStyle = (typeof BACKGROUND_STYLES)[number];
+
 export interface BlobSpec {
   color: string;
   /** Percent from the left. */
@@ -21,11 +24,17 @@ export interface BackgroundLook {
   artOpacity: number;
   blurPx: number;
   crossfadeMs: number;
+  style: BackgroundStyle;
+  blobOpacity: number;
 }
 
 export function parseBackgroundMotion(value: unknown): BackgroundMotion {
   if (value === "off" || value === "calm" || value === "flow") return value;
   return "calm";
+}
+
+export function parseBackgroundStyle(value: unknown): BackgroundStyle {
+  return value === "blur" ? "blur" : "glass";
 }
 
 export function clampBackgroundIntensity(value: number): number {
@@ -75,19 +84,29 @@ export function backgroundLook(input: {
   visible: boolean;
   motion: BackgroundMotion;
   intensity: number;
+  /** Glass keeps the cover recognizable. Blur is the heavier wash. */
+  style?: BackgroundStyle;
 }): BackgroundLook {
   const intensity = clampBackgroundIntensity(input.intensity);
   const amount = intensity / 100;
+  const style: BackgroundStyle = input.style === "blur" ? "blur" : input.style === "glass" ? "glass" : "blur";
   const animate = input.enabled && input.visible && input.musicPlaying && !input.reducedMotion && input.motion !== "off";
   const base = input.motion === "flow" ? 16 : 34;
   const durationSec = animate ? Math.round(base - amount * 6) : 0;
+  const glass = style === "glass";
   return {
     blobs: backgroundBlobs(input.trackKey, input.colors),
     animate,
     durationSec,
-    scrim: Math.round((0.8 - amount * 0.22) * 100) / 100,
-    artOpacity: input.enabled ? Math.round((0.22 + amount * 0.48) * 100) / 100 : 0,
-    blurPx: Math.round(40 + amount * 28),
+    scrim: glass
+      ? Math.round((0.24 - amount * 0.1) * 100) / 100
+      : Math.round((0.8 - amount * 0.22) * 100) / 100,
+    artOpacity: input.enabled
+      ? Math.round((glass ? 0.9 + amount * 0.08 : 0.22 + amount * 0.48) * 100) / 100
+      : 0,
+    blurPx: glass ? Math.round(8 - amount * 6) : Math.round(40 + amount * 28),
     crossfadeMs: input.reducedMotion ? 0 : 900,
+    style,
+    blobOpacity: glass ? 0.16 : Math.min(0.95, (input.enabled ? 0.22 + amount * 0.48 : 0) + 0.25),
   };
 }

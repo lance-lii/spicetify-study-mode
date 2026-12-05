@@ -72,7 +72,7 @@ describe("floating widget geometry", () => {
   it("sizes the chip and the card from the timer scale", () => {
     expect(widgetSize(false, 1)).toEqual({ width: 68, height: 68 });
     expect(widgetSize(false, 2.4).width).toBeLessThan(widgetSize(true, 1).width);
-    expect(widgetSize(true, 1.5)).toEqual({ width: 450, height: 342 });
+    expect(widgetSize(true, 1.5)).toEqual({ width: 450, height: 630 });
   });
 
   it("turns remaining time into a ring that starts full", () => {

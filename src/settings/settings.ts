@@ -1,5 +1,5 @@
 import { clampTimerScale, parseTimerSizeMode, type TimerSizeMode } from "../layout/size.js";
-import { clampBackgroundIntensity, parseBackgroundMotion, type BackgroundMotion } from "../theme/background.js";
+import { clampBackgroundIntensity, parseBackgroundMotion, parseBackgroundStyle, type BackgroundMotion, type BackgroundStyle } from "../theme/background.js";
 import { parseFloatingScope, parseTimerPlacement, type FloatingScope, type TimerPlacement } from "../ui/placement.js";
 import { parseWidgetAnchor } from "../ui/widget-geom.js";
 import type { TimerConfig } from "../timer/machine.js";
@@ -40,6 +40,10 @@ export interface Settings {
   /** 20–100. Higher is more of the cover and less of the scrim. */
   backgroundIntensity: number;
   backgroundMotion: BackgroundMotion;
+  /** Glass shows the cover. Blur is the heavier wash. */
+  backgroundStyle: BackgroundStyle;
+  /** Synced lyrics on the focus screen and the expanded widget. */
+  showLyrics: boolean;
   /** Player bar cluster, or the draggable widget that replaces the lyrics pill. */
   timerPlacement: TimerPlacement;
   /** Where the floating widget is shown. Ignored when placement is the player bar. */
@@ -76,6 +80,8 @@ export const DEFAULT_SETTINGS: Settings = {
   dynamicBackground: true,
   backgroundIntensity: 70,
   backgroundMotion: "calm",
+  backgroundStyle: "glass",
+  showLyrics: false,
   timerPlacement: "floating",
   floatingScope: "lyrics",
   widgetExpanded: false,
@@ -121,6 +127,8 @@ export function sanitizeSettings(input: unknown): Settings {
           : DEFAULT_SETTINGS.backgroundIntensity,
     ),
     backgroundMotion: parseBackgroundMotion(source.backgroundMotion),
+    backgroundStyle: parseBackgroundStyle(source.backgroundStyle),
+    showLyrics: readBoolean(source.showLyrics, DEFAULT_SETTINGS.showLyrics),
     timerPlacement: parseTimerPlacement(source.timerPlacement),
     floatingScope: parseFloatingScope(source.floatingScope),
     widgetExpanded: readBoolean(source.widgetExpanded, DEFAULT_SETTINGS.widgetExpanded),
