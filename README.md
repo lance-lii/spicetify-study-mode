@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/lance-lii/spicetify-study-mode/actions/workflows/ci.yml/badge.svg)](https://github.com/lance-lii/spicetify-study-mode/actions/workflows/ci.yml)
 
-A Pomodoro timer that lives in the Spotify desktop player bar and follows you into the lyrics view. Focus blocks play a playlist you choose (lo-fi, instrumental, whatever actually helps you work). Breaks switch to a second playlist. When a block ends you get a chime and, if you want it, a desktop notification. Focus time, your streak, and a 7-day chart stay on your machine. The timer can take its colors from the song that is playing.
+A Pomodoro timer that lives in the Spotify desktop app. It can sit in the player bar or float as a widget you drag anywhere in the window. Focus blocks play a playlist you choose (lo-fi, instrumental, whatever actually helps you work). Breaks switch to a second playlist. When a block ends you get a chime and, if you want it, a desktop notification. Focus time, your streak, and a 7-day chart stay on your machine. The timer can take its colors from the song that is playing.
 
 Study Mode is a [Spicetify](https://spicetify.app) extension for Spicetify CLI 2.46 or newer and Spotify 1.3.x. It does not talk to any server.
 
@@ -15,10 +15,11 @@ Study Mode is a [Spicetify](https://spicetify.app) extension for Spicetify CLI 2
 - Focus, short break, and long break blocks. Defaults are 25, 5, and 15 minutes, with a long break every 4 focus blocks.
 - Plays your focus playlist during focus and your break playlist during breaks. Each playlist resumes near where it left off when Spotify allows it.
 - Compact controls in the player bar: start, pause, skip, and reset, plus the time remaining. A top-bar button opens the full panel.
-- Timer size: compact, normal, large, a custom scale (slider or drag the lyrics badge handle), or fit-to-container. The choice is saved. A focus screen shows a large countdown, with Esc to leave and an optional document full screen.
-- The same badge sits on the lyrics view: Spotify's lyrics page and cinema view, and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) including its cinema and fullscreen layouts. While that badge is showing, the player-bar copy is hidden, so only one timer is on screen. The player-bar timer is mounted inside the player bar and is never pinned over the library.
+- Timer size: compact, normal, large, a custom scale (slider or drag the widget's resize handle), or fit-to-container. The choice is saved. A focus screen shows a large countdown, with Esc to leave and an optional document full screen.
+- A floating widget replaces the old lyrics pill. Collapsed, it is a progress ring and the time remaining. Drag it anywhere in the Spotify window; it snaps to edges and corners, stays on screen when the window changes size, and remembers where you left it. Click it, or press Enter, to expand a card with the countdown, block name, progress, controls, size shortcuts, and the song background. Collapse returns to the icon. Arrow keys move it while the icon or the card's drag handle is focused. Reduced motion turns the slide off.
+- **Timer placement** chooses the floating widget or the player bar. **Show floating widget** is "on the lyrics view" (the player bar shows the rest of the time) or "everywhere" (the bar stays hidden). Only one of those timers is visible. The focus screen hides both. The player-bar timer mounts inside the player bar and is never pinned over the library. Lyrics detection still covers Spotify's lyrics page and cinema view, and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) including cinema and fullscreen.
 - Colors follow the song. Spicy Lyrics' cover-color layer is used when it is on screen; otherwise the palette comes from the album art. Text stays light or dark so it stays readable. Turn this off to keep the static theme.
-- A blurred, slowly drifting cover-art background on the focus screen, the settings panel, and the lyrics badge. It crossfades when the song changes, drifts while music is playing, and holds still when playback is paused. Turn it off, or pick Still / Calm / Flow, in settings. Reduced-motion stops the drift.
+- A blurred, slowly drifting cover-art background on the focus screen, the settings panel, and the expanded widget. It crossfades when the song changes, drifts while music is playing, and holds still when playback is paused. Turn it off, or pick Still / Calm / Flow, in settings. Reduced-motion stops the drift.
 - Settings for durations, both playlists (pick from your library or paste a URI), auto-start, a short volume dip on playlist changes, desktop notifications, a chime, and adaptive colors.
 - Optional webcam timelapse, off by default. While a focus block is running it grabs a small frame every few seconds, then saves a video file on your computer. Nothing is uploaded.
 - Stats stored in `localStorage`: today's focus time, a daily streak, and a weekly bar chart. Export CSV or JSON, or clear the history.
@@ -69,8 +70,8 @@ spicetify apply
 4. Pause freezes the countdown and pauses Spotify. Start continues the same block and the same track.
 5. Skip ends the block early. A skipped focus block is not added to your stats. Reset returns to an idle focus block and pauses playback if the timer was running. Reset does not delete history.
 6. When a focus block finishes, Study Mode logs it, chimes, and switches to the break playlist. After the configured number of focus blocks, the next break is the long one. Then the set starts over.
-7. Open lyrics (Spotify's lyrics button, or Spicy Lyrics) and the same countdown sits over that view. Start, pause, skip, and reset work from the badge. Close the lyrics view and the badge goes away; the player-bar timer stays.
-8. Change **Timer size** in settings. Drag the handle on the right of the lyrics badge (or press Left and Right while it is focused) to set a custom scale. Choose **Fit to container** to grow the timer to the lyrics view or the panel. The expand icon on the timer opens the focus screen: a large countdown using the song colors. **Full screen** asks the window to take the display. Esc, or **Exit**, leaves the focus screen.
+7. Open lyrics (Spotify's lyrics button, or Spicy Lyrics). A small ring appears at the top-right. Drag it; it snaps to the edges and corners and does not cover lyric clicks outside its own circle. Click the ring to expand the card. **Collapse** (or Esc) returns to the icon. Close lyrics and the widget hides; the player-bar timer comes back. Set **Show floating widget** to **Everywhere** to keep the widget on every page, or **Timer placement** to **Player bar** to leave the widget off.
+8. Change **Timer size** in settings, or use Compact / Normal / Large on the expanded card. Drag the handle at the bottom-right of the card (or press Left and Right while that handle is focused) to set a custom scale. Choose **Fit to container** to grow the card toward the window. The expand icon opens the focus screen: a large countdown using the song colors. **Full screen** asks the window to take the display. Esc, or **Exit**, leaves the focus screen. While the card's move handle or the collapsed ring is focused, the arrow keys nudge it. Shift makes a longer nudge.
 
 If auto-start is off, the next block waits at full length until you press Start. The previous playlist keeps playing until you do.
 
@@ -90,11 +91,13 @@ A block that was actually running is still counted if it ends while Spotify is c
 | Desktop notification | on | Ask the OS to show a notification in addition to Spotify's own bubble |
 | Chime | on | Play a short tone generated in the client. No audio file is downloaded |
 | Match colors to the current song | on | Tint the controls, and feed the reactive background, from the song. Off leaves the static theme |
-| Song-reactive background | on | Blurred cover and color blobs behind the focus screen, settings panel, and lyrics badge |
+| Song-reactive background | on | Blurred cover and color blobs behind the focus screen, settings panel, and expanded widget |
 | Background strength | 70% | How much of the cover shows through the scrim (20–100). Text stays on the scrim |
 | Background motion | Calm | Still, Calm, or Flow. Paused playback and reduced-motion hold the picture still |
-| Timer size | Normal | Compact, normal, large, custom, or fit. Fit scales the timer to the player bar, lyrics view, or settings panel |
-| Custom scale | 100% | 70% to 240%. Drag the handle on the lyrics badge, use the slider, or the arrow keys on that handle |
+| Timer placement | Floating widget | Floating widget or the player-bar cluster. The widget hides the bar while it is on screen |
+| Show floating widget | On the lyrics view | On the lyrics view, or everywhere in the Spotify window |
+| Timer size | Normal | Compact, normal, large, custom, or fit. Fit scales the widget toward the window, and the bar and panel to their own containers |
+| Custom scale | 100% | 70% to 240%. Drag the card handle, use the slider, or the arrow keys on that handle |
 | Record a webcam timelapse | off | Capture frames only while a focus block is running. Pause closes the camera and keeps the frames. Skip and reset end the recording |
 | Seconds between frames | 10 | How often a frame is taken (2–120) |
 | Video frames per second | 12 | Playback speed of the saved file |
@@ -107,13 +110,13 @@ The streak counts consecutive local days with at least one finished focus block.
 
 ## Lyrics and color
 
-The badge looks for, in order:
+The floating widget, when it is set to the lyrics view, looks for, in order:
 
 - `#SpicyLyricsPage`, including the `Fullscreen` class Spicy uses for cinema and for real fullscreen. Document fullscreen tells those two apart.
 - Spotify's full-panel lyrics view (`.Root__cinema-view` or `#lyrics-cinema`).
 - A native lyrics container (`[data-testid="lyrics-container"]`, the older lyrics container class, or a lyrics line).
 
-If none of those are on screen, nothing is overlaid. A separate Spicy cinema window (a different document or picture-in-picture window) is not drawn into; the badge only follows lyrics that live in this Spotify window.
+If none of those are on screen, the lyrics-scoped widget stays hidden and the player-bar timer shows. **Everywhere** skips that check and keeps the widget up on any page. A separate Spicy cinema window (a different document or picture-in-picture window) is not drawn into. The widget only follows lyrics that live in this Spotify window, and it only receives clicks inside its own box.
 
 Color order when adaptive colors are on:
 
@@ -127,7 +130,7 @@ Spicy's canvas, shader, and background-video frames are not sampled. When that s
 
 The timelapse is off until you turn it on in Study Mode settings and press **Save settings**. Frames are JPEGs kept in memory (at most 720 frames or about 48 MB, scaled down to 640×360). They are not written to disk until you press **Save timelapse**, and they are never sent to a server.
 
-The camera opens only while a focus block is running. Pause, a break, and closing the preview all stop the tracks, so the camera light should go out. A red **REC** mark shows on the player bar, the lyrics badge, and the focus screen while a frame is being captured. It scales with the timer. Skip and reset end that recording and build the video if there are at least two frames. **Save timelapse** does the same and downloads a `.webm` file (or `.mp4` when this Spotify build's recorder supports it).
+The camera opens only while a focus block is running. Pause, a break, and closing the preview all stop the tracks, so the camera light should go out. A red **REC** mark shows on the player bar, the floating widget, and the focus screen while a frame is being captured. It scales with the timer. Skip and reset end that recording and build the video if there are at least two frames. **Save timelapse** does the same and downloads a `.webm` file (or `.mp4` when this Spotify build's recorder supports it).
 
 **Test camera** opens a live preview or a specific error. It does not record.
 
@@ -167,7 +170,8 @@ src/stats/       today, streak, week, CSV and JSON
 src/playback/    when to switch or resume a playlist
 src/theme/       palette choice, contrast, and background motion
 src/ui/placement.ts which timer is visible, and where the player-bar cluster mounts
-src/lyrics/      which lyrics view is open, and the badge
+src/ui/widget-geom.ts drag clamping, snapping, and the saved position
+src/lyrics/      which lyrics view is open
 src/layout/      timer scale, fit, and drag math
 src/timelapse/   when to capture, the frame budget, overlay text, and the video plan
 src/app/         wires the timer to playback, storage, and notifications

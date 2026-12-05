@@ -1,6 +1,6 @@
 import { resolveTimerScale, TIMER_NATURAL_SIZE, type TimerSizeMode } from "../layout/size.js";
 import type { TimerView } from "../timer/view.js";
-import { clusterPlacement, shouldShowCluster } from "./placement.js";
+import { clusterPlacement, shouldShowCluster, type FloatingScope, type TimerPlacement } from "./placement.js";
 import type { BackgroundFrame } from "./dynamic-bg.js";
 import { ICONS } from "./icons.js";
 
@@ -18,6 +18,8 @@ export interface TimerSizing {
   recording?: boolean;
   lyricsVisible?: boolean;
   focusOpen?: boolean;
+  placement?: TimerPlacement;
+  scope?: FloatingScope;
   background?: BackgroundFrame;
 }
 
@@ -44,7 +46,7 @@ const REJECTED = [
   "#lyrics-cinema",
   "#study-mode-focus",
   "#study-mode-panel",
-  "#study-mode-lyrics",
+  "#study-mode-widget",
 ].join(", ");
 
 export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): TimerCluster {
@@ -113,12 +115,19 @@ export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): Tim
     observer.observe(bar, { childList: true });
   };
 
-  place(true);
+  place(false);
   mountTopbar(handlers.onOpen);
 
   return {
     update(view, sizing) {
-      place(shouldShowCluster({ lyricsVisible: sizing?.lyricsVisible === true, focusOpen: sizing?.focusOpen === true }));
+      place(
+        shouldShowCluster({
+          lyricsVisible: sizing?.lyricsVisible === true,
+          focusOpen: sizing?.focusOpen === true,
+          placement: sizing?.placement,
+          scope: sizing?.scope,
+        }),
+      );
       const host = cluster.parentElement?.getBoundingClientRect();
       const scale = resolveTimerScale({
         mode: sizing?.mode ?? "normal",

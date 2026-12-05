@@ -1,21 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { choosePlayerBarCandidate, clusterPlacement, shouldShowCluster, shouldShowLyricsBadge } from "./placement.js";
+import { choosePlayerBarCandidate, clusterPlacement, shouldShowCluster, shouldShowWidget } from "./placement.js";
 
 describe("timer surfaces", () => {
   it("shows only the player-bar cluster when lyrics and the focus screen are closed", () => {
     expect(shouldShowCluster({ lyricsVisible: false, focusOpen: false })).toBe(true);
-    expect(shouldShowLyricsBadge({ lyricsVisible: false, focusOpen: false })).toBe(false);
+    expect(shouldShowWidget({ lyricsVisible: false, focusOpen: false })).toBe(false);
   });
 
-  it("hides the player-bar cluster while the lyrics badge is the timer", () => {
+  it("hides the player-bar cluster while the floating widget is on the lyrics view", () => {
     expect(shouldShowCluster({ lyricsVisible: true, focusOpen: false })).toBe(false);
-    expect(shouldShowLyricsBadge({ lyricsVisible: true, focusOpen: false })).toBe(true);
+    expect(shouldShowWidget({ lyricsVisible: true, focusOpen: false })).toBe(true);
   });
 
-  it("hides both compact timers while the focus screen is open", () => {
+  it("shows the widget everywhere and hides the bar when that scope is chosen", () => {
+    expect(shouldShowWidget({ lyricsVisible: false, focusOpen: false, placement: "floating", scope: "window" })).toBe(true);
+    expect(shouldShowCluster({ lyricsVisible: false, focusOpen: false, placement: "floating", scope: "window" })).toBe(false);
+  });
+
+  it("keeps only the player bar when floating is turned off", () => {
+    expect(shouldShowCluster({ lyricsVisible: true, focusOpen: false, placement: "player-bar", scope: "lyrics" })).toBe(true);
+    expect(shouldShowWidget({ lyricsVisible: true, focusOpen: false, placement: "player-bar", scope: "window" })).toBe(false);
+  });
+
+  it("hides both timers while the focus screen is open", () => {
     expect(shouldShowCluster({ lyricsVisible: true, focusOpen: true })).toBe(false);
-    expect(shouldShowLyricsBadge({ lyricsVisible: true, focusOpen: true })).toBe(false);
-    expect(shouldShowCluster({ lyricsVisible: false, focusOpen: true })).toBe(false);
+    expect(shouldShowWidget({ lyricsVisible: true, focusOpen: true, scope: "window" })).toBe(false);
+    expect(shouldShowCluster({ lyricsVisible: false, focusOpen: true, placement: "player-bar" })).toBe(false);
   });
 
   it("never keeps a cluster that has no player-bar host", () => {

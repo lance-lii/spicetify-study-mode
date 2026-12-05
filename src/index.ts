@@ -4,8 +4,11 @@ import { createSpotifyPlayback } from "./platform/playback.js";
 import { createNotifier } from "./platform/notify.js";
 import { createSpicetifyStore } from "./platform/store.js";
 import { findLyricsHost } from "./lyrics/host.js";
-import { mountLyricsOverlay } from "./lyrics/overlay.js";
+import { PRESET_SCALE } from "./layout/size.js";
+import { remainingMs } from "./timer/machine.js";
 import { readBackgroundFrame } from "./ui/dynamic-bg.js";
+import { mountStudyWidget } from "./ui/widget.js";
+import { blockProgress } from "./ui/widget-geom.js";
 import { createThemeSync } from "./platform/theme.js";
 import { createTimelapse } from "./platform/timelapse.js";
 import { mountTimerCluster } from "./ui/cluster.js";
@@ -126,9 +129,18 @@ function start(): void {
     },
     onFocus: () => focus.toggle(),
     onResize: (scale: number) => applySize("custom", scale),
+    onExpanded: (expanded: boolean) => {
+      controller.updateSettings({ widgetExpanded: expanded });
+      render();
+    },
+    onMove: (anchor: { x: number; y: number }) => {
+      controller.updateSettings({ widgetX: anchor.x, widgetY: anchor.y });
+      render();
+    },
+    onSize: (mode: "compact" | "normal" | "large") => applySize(mode, PRESET_SCALE[mode]),
   };
   const cluster = mountTimerCluster(document, handlers);
-  const lyrics = mountLyricsOverlay(document, handlers);
+  const widget = mountStudyWidget(document, handlers);
 
   const render = (): void => {
     const view = controller.view();
@@ -148,10 +160,26 @@ function start(): void {
       recording,
       lyricsVisible,
       focusOpen,
+      placement: settings.timerPlacement,
+      scope: settings.floatingScope,
       background,
     };
     cluster.update(view.timer, sizing);
-    lyrics.update(view.timer, sizing);
+    const state = controller.getState();
+    widget.update({
+      view: view.timer,
+      lyricsVisible,
+      focusOpen,
+      placement: settings.timerPlacement,
+      scope: settings.floatingScope,
+      expanded: settings.widgetExpanded,
+      anchor: { x: settings.widgetX, y: settings.widgetY },
+      mode: settings.timerSizeMode,
+      scale: settings.timerScale,
+      progress: blockProgress(remainingMs(state, Date.now()), state.durationMs),
+      recording,
+      background,
+    });
     focus.update(view.timer, { recording, background });
     panel.update(view);
     theme.sync(settings.adaptiveColors);
