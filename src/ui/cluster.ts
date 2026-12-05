@@ -1,5 +1,7 @@
 import { resolveTimerScale, TIMER_NATURAL_SIZE, type TimerSizeMode } from "../layout/size.js";
 import type { TimerView } from "../timer/view.js";
+import { clusterPlacement, shouldShowCluster } from "./placement.js";
+import type { BackgroundFrame } from "./dynamic-bg.js";
 import { ICONS } from "./icons.js";
 
 export interface ClusterHandlers {
@@ -14,6 +16,9 @@ export interface TimerSizing {
   mode: TimerSizeMode;
   scale: number;
   recording?: boolean;
+  lyricsVisible?: boolean;
+  focusOpen?: boolean;
+  background?: BackgroundFrame;
 }
 
 export interface TimerCluster {
@@ -21,12 +26,26 @@ export interface TimerCluster {
   destroy(): void;
 }
 
-/** Right-side controls first, so the countdown does not cover the track title. */
-const HOST_SELECTORS = [
-  ".main-nowPlayingBar-right > div",
-  ".main-nowPlayingWidget-nowPlaying",
-  ".main-nowPlayingBar-left",
+const BAR_ROOTS = [
+  ".main-nowPlayingBar-container",
+  ".Root__now-playing-bar",
+  "[data-testid='now-playing-bar']",
 ];
+const BAR_SLOTS = [".main-nowPlayingBar-right > div", ".main-nowPlayingBar-right", ".main-nowPlayingBar-extraControls"];
+const PLAY_CONTROLS = ["[data-testid='control-button-playpause']", ".main-playPauseButton-button"];
+const REJECTED = [
+  ".Root__nav-bar",
+  ".main-navBar-navBar",
+  ".main-yourLibraryX-library",
+  "[data-testid='root-nav-bar']",
+  "#SpicyLyricsPage",
+  "[data-testid='lyrics-container']",
+  ".Root__cinema-view",
+  "#lyrics-cinema",
+  "#study-mode-focus",
+  "#study-mode-panel",
+  "#study-mode-lyrics",
+].join(", ");
 
 export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): TimerCluster {
   const cluster = doc.createElement("div");
@@ -56,50 +75,50 @@ export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): Tim
 
   let observer: MutationObserver | null = null;
   let observed: Node | null = null;
-  let attachQueued = false;
+  let currentHost: HTMLElement | null = null;
 
-  const attach = (): void => {
-    for (const selector of HOST_SELECTORS) {
-      const host = doc.querySelector(selector);
-      if (!host) continue;
+  const place = (show: boolean): void => {
+    const found = findPlayerBarHost(doc);
+    const action = clusterPlacement({
+      show,
+      hostFound: found !== null,
+      alreadyInHost: found !== null && cluster.parentElement === found.element,
+    });
+    if (action === "hide") {
+      cluster.hidden = true;
       cluster.classList.remove("study-mode-floating");
-      if (cluster.parentElement === host) return;
-      if (selector.includes("nowPlayingBar-right")) host.prepend(cluster);
-      else host.appendChild(cluster);
+      if (cluster.parentElement === doc.body) cluster.remove();
+      currentHost = null;
       return;
     }
-    if (!cluster.isConnected) {
-      cluster.classList.add("study-mode-floating");
-      doc.body.appendChild(cluster);
+    if (!found) return;
+    cluster.hidden = false;
+    cluster.classList.remove("study-mode-floating");
+    if (action === "attach") {
+      if (found.prepend) found.element.prepend(cluster);
+      else found.element.append(cluster);
     }
+    currentHost = found.element;
+    watch(found.element);
   };
 
-  const queueAttach = (): void => {
-    if (attachQueued) return;
-    attachQueued = true;
-    requestAnimationFrame(() => {
-      attachQueued = false;
-      attach();
-    });
-  };
-
-  const watch = (): void => {
-    const root = doc.querySelector(".main-nowPlayingBar-right") ?? doc.querySelector(".main-nowPlayingBar-left") ?? doc.body;
-    if (observed === root) return;
+  const watch = (host: HTMLElement): void => {
+    const bar = host.closest(BAR_ROOTS.join(", ")) ?? host;
+    if (observed === bar) return;
     observer?.disconnect();
-    observed = root;
-    observer = new MutationObserver(() => queueAttach());
-    observer.observe(root, { childList: true, subtree: true });
+    observed = bar;
+    observer = new MutationObserver(() => {
+      if (currentHost && !currentHost.isConnected) place(!cluster.hidden);
+    });
+    observer.observe(bar, { childList: true });
   };
 
-  attach();
-  watch();
+  place(true);
   mountTopbar(handlers.onOpen);
 
   return {
     update(view, sizing) {
-      watch();
-      attach();
+      place(shouldShowCluster({ lyricsVisible: sizing?.lyricsVisible === true, focusOpen: sizing?.focusOpen === true }));
       const host = cluster.parentElement?.getBoundingClientRect();
       const scale = resolveTimerScale({
         mode: sizing?.mode ?? "normal",
@@ -149,6 +168,42 @@ function iconButton(doc: Document, label: string, icon: string, onClick: () => v
   element.title = label;
   element.setAttribute("aria-label", label);
   return element;
+}
+
+function findPlayerBarHost(doc: Document): { element: HTMLElement; prepend: boolean } | null {
+  for (const selector of BAR_SLOTS) {
+    for (const node of Array.from(doc.querySelectorAll(selector))) {
+      if (!(node instanceof HTMLElement) || rejected(node)) continue;
+      const bar = node.closest(BAR_ROOTS.join(", "));
+      if (bar instanceof HTMLElement && barSized(bar) && node.getBoundingClientRect().height >= 24) {
+        return { element: node, prepend: true };
+      }
+    }
+  }
+  for (const selector of BAR_ROOTS) {
+    for (const node of Array.from(doc.querySelectorAll(selector))) {
+      if (node instanceof HTMLElement && !rejected(node) && barSized(node)) return { element: node, prepend: false };
+    }
+  }
+  for (const selector of PLAY_CONTROLS) {
+    const control = doc.querySelector(selector);
+    if (!(control instanceof HTMLElement) || rejected(control)) continue;
+    let node: HTMLElement | null = control.parentElement;
+    while (node) {
+      if (!rejected(node) && barSized(node)) return { element: node, prepend: false };
+      node = node.parentElement;
+    }
+  }
+  return null;
+}
+
+function rejected(element: Element): boolean {
+  return element.closest(REJECTED) !== null;
+}
+
+function barSized(element: HTMLElement): boolean {
+  const rect = element.getBoundingClientRect();
+  return rect.width >= 240 && rect.height >= 48 && rect.height <= 220;
 }
 
 function mountTopbar(onOpen: () => void): void {

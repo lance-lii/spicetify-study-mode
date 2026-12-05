@@ -3,7 +3,9 @@ import { fetchUserPlaylists } from "./platform/playlists.js";
 import { createSpotifyPlayback } from "./platform/playback.js";
 import { createNotifier } from "./platform/notify.js";
 import { createSpicetifyStore } from "./platform/store.js";
+import { findLyricsHost } from "./lyrics/host.js";
 import { mountLyricsOverlay } from "./lyrics/overlay.js";
+import { readBackgroundFrame } from "./ui/dynamic-bg.js";
 import { createThemeSync } from "./platform/theme.js";
 import { createTimelapse } from "./platform/timelapse.js";
 import { mountTimerCluster } from "./ui/cluster.js";
@@ -99,6 +101,7 @@ function start(): void {
     },
     setTimerSize: applySize,
     openFocus: () => focus.toggle(),
+    backgroundFrame: () => readBackgroundFrame(document, controller.getSettings()),
   });
 
   const theme = createThemeSync(document);
@@ -136,10 +139,20 @@ function start(): void {
       console.error("[study-mode] timelapse", error);
     }
     const recording = timelapse.isRecording();
-    const sizing = { mode: settings.timerSizeMode, scale: settings.timerScale, recording };
+    const lyricsVisible = findLyricsHost(document) !== null;
+    const focusOpen = focus.isOpen();
+    const background = readBackgroundFrame(document, settings);
+    const sizing = {
+      mode: settings.timerSizeMode,
+      scale: settings.timerScale,
+      recording,
+      lyricsVisible,
+      focusOpen,
+      background,
+    };
     cluster.update(view.timer, sizing);
     lyrics.update(view.timer, sizing);
-    focus.update(view.timer, { recording });
+    focus.update(view.timer, { recording, background });
     panel.update(view);
     theme.sync(settings.adaptiveColors);
   };

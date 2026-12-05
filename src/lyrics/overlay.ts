@@ -3,6 +3,8 @@ import type { TimerView } from "../timer/view.js";
 import type { TimerSizing } from "../ui/cluster.js";
 import { ICONS } from "../ui/icons.js";
 import { findLyricsHost } from "./host.js";
+import { shouldShowLyricsBadge } from "../ui/placement.js";
+import { mountDynamicBackground, type BackgroundFrame } from "../ui/dynamic-bg.js";
 
 export interface LyricsOverlay {
   update(view: TimerView, sizing?: TimerSizing): void;
@@ -54,6 +56,7 @@ export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): Ly
   );
   let anchored: HTMLElement | null = null;
   let applied = 1;
+  const background = mountDynamicBackground(badge);
 
   resize.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
@@ -89,13 +92,18 @@ export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): Ly
   return {
     update(view, sizing) {
       const host = findLyricsHost(doc);
+      const show = shouldShowLyricsBadge({
+        lyricsVisible: host !== null,
+        focusOpen: sizing?.focusOpen === true,
+      });
       const isRecording = sizing?.recording === true;
       recording.hidden = !isRecording;
       badge.classList.toggle("is-recording", isRecording);
-      if (!host) {
+      background.update(backgroundInput(sizing?.background, show));
+      if (!host || !show) {
         badge.hidden = true;
         badge.dataset.surface = "none";
-        releaseAnchor();
+        if (!host) releaseAnchor();
       } else {
         anchor(host.element);
         const inset = host.surface === "spicy" || host.surface === "spotify" ? 16 : 28;
@@ -125,6 +133,7 @@ export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): Ly
       toggle.title = view.tooltip;
     },
     destroy() {
+      background.destroy();
       releaseAnchor();
       badge.remove();
     },
@@ -147,6 +156,20 @@ export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): Ly
     }
     anchored = null;
   }
+}
+
+function backgroundInput(frame: BackgroundFrame | undefined, visible: boolean): BackgroundFrame & { visible: boolean } {
+  return {
+    enabled: frame?.enabled === true,
+    trackKey: frame?.trackKey ?? "",
+    colors: frame?.colors ?? ["#121212", "#1db954", "#535353"],
+    coverUrl: frame?.coverUrl ?? null,
+    musicPlaying: frame?.musicPlaying === true,
+    reducedMotion: frame?.reducedMotion === true,
+    visible,
+    motion: frame?.motion ?? "calm",
+    intensity: frame?.intensity ?? 70,
+  };
 }
 
 function button(doc: Document, onClick: () => void): HTMLButtonElement {

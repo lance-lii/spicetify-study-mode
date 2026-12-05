@@ -16,8 +16,9 @@ Study Mode is a [Spicetify](https://spicetify.app) extension for Spicetify CLI 2
 - Plays your focus playlist during focus and your break playlist during breaks. Each playlist resumes near where it left off when Spotify allows it.
 - Compact controls in the player bar: start, pause, skip, and reset, plus the time remaining. A top-bar button opens the full panel.
 - Timer size: compact, normal, large, a custom scale (slider or drag the lyrics badge handle), or fit-to-container. The choice is saved. A focus screen shows a large countdown, with Esc to leave and an optional document full screen.
-- The same badge floats on the lyrics view: Spotify's lyrics page and cinema view, and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) including its cinema and fullscreen layouts. It hides when those views are not open.
+- The same badge sits on the lyrics view: Spotify's lyrics page and cinema view, and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) including its cinema and fullscreen layouts. While that badge is showing, the player-bar copy is hidden, so only one timer is on screen. The player-bar timer is mounted inside the player bar and is never pinned over the library.
 - Colors follow the song. Spicy Lyrics' cover-color layer is used when it is on screen; otherwise the palette comes from the album art. Text stays light or dark so it stays readable. Turn this off to keep the static theme.
+- A blurred, slowly drifting cover-art background on the focus screen, the settings panel, and the lyrics badge. It crossfades when the song changes, drifts while music is playing, and holds still when playback is paused. Turn it off, or pick Still / Calm / Flow, in settings. Reduced-motion stops the drift.
 - Settings for durations, both playlists (pick from your library or paste a URI), auto-start, a short volume dip on playlist changes, desktop notifications, a chime, and adaptive colors.
 - Optional webcam timelapse, off by default. While a focus block is running it grabs a small frame every few seconds, then saves a video file on your computer. Nothing is uploaded.
 - Stats stored in `localStorage`: today's focus time, a daily streak, and a weekly bar chart. Export CSV or JSON, or clear the history.
@@ -88,7 +89,10 @@ A block that was actually running is still counted if it ends while Spotify is c
 | Dip the volume | off | Briefly lower the volume while the playlist changes, then restore it |
 | Desktop notification | on | Ask the OS to show a notification in addition to Spotify's own bubble |
 | Chime | on | Play a short tone generated in the client. No audio file is downloaded |
-| Match colors to the current song | on | Tint the player bar, the settings panel, the lyrics badge, and the focus screen from the song. Off leaves the static theme |
+| Match colors to the current song | on | Tint the controls, and feed the reactive background, from the song. Off leaves the static theme |
+| Song-reactive background | on | Blurred cover and color blobs behind the focus screen, settings panel, and lyrics badge |
+| Background strength | 70% | How much of the cover shows through the scrim (20–100). Text stays on the scrim |
+| Background motion | Calm | Still, Calm, or Flow. Paused playback and reduced-motion hold the picture still |
 | Timer size | Normal | Compact, normal, large, custom, or fit. Fit scales the timer to the player bar, lyrics view, or settings panel |
 | Custom scale | 100% | 70% to 240%. Drag the handle on the lyrics badge, use the slider, or the arrow keys on that handle |
 | Record a webcam timelapse | off | Capture frames only while a focus block is running. Pause closes the camera and keeps the frames. Skip and reset end the recording |
@@ -161,7 +165,8 @@ The timer state machine, stats, playlist parsing, playback decisions, palette ch
 src/timer/       countdown state machine
 src/stats/       today, streak, week, CSV and JSON
 src/playback/    when to switch or resume a playlist
-src/theme/       palette choice and contrast
+src/theme/       palette choice, contrast, and background motion
+src/ui/placement.ts which timer is visible, and where the player-bar cluster mounts
 src/lyrics/      which lyrics view is open, and the badge
 src/layout/      timer scale, fit, and drag math
 src/timelapse/   when to capture, the frame budget, overlay text, and the video plan
