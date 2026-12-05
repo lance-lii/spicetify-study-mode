@@ -1,4 +1,6 @@
 import { PRESET_SCALE, parseTimerSizeMode, resolveTimerScale, TIMER_NATURAL_SIZE, clampTimerScale } from "../layout/size.js";
+import { parseBackgroundMotion } from "../theme/background.js";
+import { mountDynamicBackground, type BackgroundFrame } from "./dynamic-bg.js";
 import type { PlaylistRef } from "../playlists/flatten.js";
 import { normalizePlaylistUri } from "../playlists/uri.js";
 import { formatDuration, type DayBucket } from "../stats/stats.js";
@@ -30,11 +32,14 @@ export interface PanelDeps {
   saveTimelapse: () => void;
   setTimerSize: (mode: string, scale: number) => void;
   openFocus: () => void;
+  backgroundFrame: () => BackgroundFrame;
 }
 
 export function createPanel(deps: PanelDeps): PanelController {
   let root: HTMLElement | null = null;
   let weekSignature = "";
+  let background: ReturnType<typeof mountDynamicBackground> | null = null;
+  let backgroundHost: HTMLElement | null = null;
 
   const open = (): void => {
     if (!Spicetify?.PopupModal) {
@@ -48,6 +53,7 @@ export function createPanel(deps: PanelDeps): PanelController {
       },
     });
     weekSignature = "";
+    syncBackground(root);
     Spicetify.PopupModal.display({ title: "Study Mode", content: root, isLarge: true });
     void deps.loadPlaylists().then((playlists) => {
       if (!root?.isConnected) return;
@@ -56,11 +62,22 @@ export function createPanel(deps: PanelDeps): PanelController {
     });
   };
 
+  const syncBackground = (host: HTMLElement): void => {
+    if (backgroundHost !== host || !background) {
+      background?.destroy();
+      background = mountDynamicBackground(host);
+      backgroundHost = host;
+    }
+    const frame = deps.backgroundFrame();
+    background?.update({ ...frame, visible: host.isConnected });
+  };
+
   return {
     open,
     update(view) {
       if (!root?.isConnected) return;
       paintLive(root, view, deps);
+      syncBackground(root);
       const signature = view.week.map((day) => `${day.date}:${day.focusMs}`).join("|");
       if (signature !== weekSignature) {
         weekSignature = signature;
@@ -120,6 +137,17 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
     <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
     <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
     <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
+    <label class="study-mode-check"><input data-field="dynamicBackground" type="checkbox"> Song-reactive background</label>
+    <label>Background strength <span data-live="bg-strength"></span>
+      <input data-field="backgroundIntensity" type="range" min="20" max="100" step="5" aria-label="Background strength">
+    </label>
+    <label>Background motion
+      <select data-field="backgroundMotion">
+        <option value="off">Still</option>
+        <option value="calm">Calm</option>
+        <option value="flow">Flow</option>
+      </select>
+    </label>
     <label>Timer size
       <select data-field="timerSizeMode">
         <option value="compact">Compact</option>
@@ -218,6 +246,9 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
     deps.setTimerSize("custom", clampTimerScale(readNumber(root, "timerScale")));
   });
   form.querySelector("[data-action='focus-screen']")?.addEventListener("click", () => deps.openFocus());
+  form.querySelector("[data-field='dynamicBackground']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+  form.querySelector("[data-field='backgroundMotion']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+  form.querySelector("[data-field='backgroundIntensity']")?.addEventListener("change", () => deps.save(collectPartial(root)));
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -270,6 +301,15 @@ function paintLive(root: HTMLElement, view: StudyView, deps: PanelDeps): void {
     sizeSlider.value = String(view.settings.timerScale);
   }
   setText(root, "scale", `${Math.round(view.settings.timerScale * 100)}%`);
+  const strength = field(root, "backgroundIntensity");
+  if (strength instanceof HTMLInputElement && document.activeElement !== strength) {
+    strength.value = String(view.settings.backgroundIntensity);
+  }
+  const motion = field(root, "backgroundMotion");
+  if (motion instanceof HTMLSelectElement && document.activeElement !== motion) {
+    motion.value = view.settings.backgroundMotion;
+  }
+  setText(root, "bg-strength", `${view.settings.backgroundIntensity}%`);
   setText(root, "phase", view.timer.phaseLabel);
   setText(root, "clock", view.timer.timeLabel);
   setText(root, "today", view.todayLabel);
@@ -337,6 +377,9 @@ function fillSettings(root: HTMLElement, settings: Settings): void {
   setChecked(root, "desktopNotifications", settings.desktopNotifications);
   setChecked(root, "chime", settings.chime);
   setChecked(root, "adaptiveColors", settings.adaptiveColors);
+  setChecked(root, "dynamicBackground", settings.dynamicBackground);
+  setValue(root, "backgroundIntensity", String(settings.backgroundIntensity));
+  setValue(root, "backgroundMotion", settings.backgroundMotion);
   setValue(root, "timelapseIntervalSec", String(settings.timelapseIntervalSec));
   setValue(root, "timelapseFps", String(settings.timelapseFps));
   setValue(root, "timelapseTargetSec", String(settings.timelapseTargetSec));
@@ -374,6 +417,11 @@ function fillPlaylists(root: HTMLElement, name: string, playlists: readonly Play
   select.value = currentValue && Array.from(select.options).some((option) => option.value === currentValue) ? currentValue : "";
 }
 
+function collectPartial(root: HTMLElement): Partial<Settings> {
+  const collected = collectSettings(root);
+  return collected.ok ? collected.value : {};
+}
+
 function collectSettings(root: HTMLElement): { ok: true; value: Partial<Settings> } | { ok: false; message: string } {
   const focusPlaylistUri = readPlaylist(root, "focusPlaylistUri");
   const breakPlaylistUri = readPlaylist(root, "breakPlaylistUri");
@@ -398,6 +446,9 @@ function collectSettings(root: HTMLElement): { ok: true; value: Partial<Settings
       desktopNotifications: readChecked(root, "desktopNotifications"),
       chime: readChecked(root, "chime"),
       adaptiveColors: readChecked(root, "adaptiveColors"),
+      dynamicBackground: readChecked(root, "dynamicBackground"),
+      backgroundIntensity: readNumber(root, "backgroundIntensity"),
+      backgroundMotion: parseBackgroundMotion(readValue(root, "backgroundMotion")),
       timelapseEnabled: readChecked(root, "timelapseEnabled"),
       timelapseIntervalSec: readNumber(root, "timelapseIntervalSec"),
       timelapseFps: readNumber(root, "timelapseFps"),

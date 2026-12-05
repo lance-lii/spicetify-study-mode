@@ -173,6 +173,61 @@
     return PRESET_SCALE[input.mode];
   }
 
+  // src/theme/background.ts
+  function parseBackgroundMotion(value) {
+    if (value === "off" || value === "calm" || value === "flow") return value;
+    return "calm";
+  }
+  function clampBackgroundIntensity(value) {
+    if (!Number.isFinite(value)) return 70;
+    return Math.min(100, Math.max(20, Math.round(value)));
+  }
+  function hashString(value) {
+    let hash = 2166136261;
+    for (let index = 0; index < value.length; index += 1) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+  function backgroundBlobs(seed, colors) {
+    return [0, 1, 2].map((index) => {
+      const mixed = hashString(`${seed || "study"}:${index}:${colors[index]}`);
+      return {
+        color: colors[index],
+        x: 8 + mixed % 72,
+        y: 6 + (mixed >>> 8) % 72,
+        size: 48 + (mixed >>> 16) % 28
+      };
+    });
+  }
+  function pickCoverUrl(candidates) {
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      const trimmed = candidate.trim();
+      if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("spotify:image:")) {
+        return trimmed;
+      }
+    }
+    return null;
+  }
+  function backgroundLook(input) {
+    const intensity = clampBackgroundIntensity(input.intensity);
+    const amount = intensity / 100;
+    const animate = input.enabled && input.visible && input.musicPlaying && !input.reducedMotion && input.motion !== "off";
+    const base = input.motion === "flow" ? 16 : 34;
+    const durationSec = animate ? Math.round(base - amount * 6) : 0;
+    return {
+      blobs: backgroundBlobs(input.trackKey, input.colors),
+      animate,
+      durationSec,
+      scrim: Math.round((0.8 - amount * 0.22) * 100) / 100,
+      artOpacity: input.enabled ? Math.round((0.22 + amount * 0.48) * 100) / 100 : 0,
+      blurPx: Math.round(40 + amount * 28),
+      crossfadeMs: input.reducedMotion ? 0 : 900
+    };
+  }
+
   // src/playlists/uri.ts
   var PLAYLIST_ID = "[A-Za-z0-9]{16,32}";
   function normalizePlaylistUri(input) {
@@ -210,7 +265,10 @@
     timelapseOverlayDate: true,
     timelapseOverlayBlocks: true,
     timerSizeMode: "normal",
-    timerScale: 1
+    timerScale: 1,
+    dynamicBackground: true,
+    backgroundIntensity: 70,
+    backgroundMotion: "calm"
   };
   function sanitizeSettings(input) {
     const source = input && typeof input === "object" ? input : {};
@@ -241,6 +299,11 @@
       timelapseOverlayDate: readBoolean(source.timelapseOverlayDate, DEFAULT_SETTINGS.timelapseOverlayDate),
       timelapseOverlayBlocks: readBoolean(source.timelapseOverlayBlocks, DEFAULT_SETTINGS.timelapseOverlayBlocks),
       timerSizeMode: parseTimerSizeMode(source.timerSizeMode),
+      dynamicBackground: readBoolean(source.dynamicBackground, DEFAULT_SETTINGS.dynamicBackground),
+      backgroundIntensity: clampBackgroundIntensity(
+        typeof source.backgroundIntensity === "number" ? source.backgroundIntensity : typeof source.backgroundIntensity === "string" ? Number(source.backgroundIntensity) : DEFAULT_SETTINGS.backgroundIntensity
+      ),
+      backgroundMotion: parseBackgroundMotion(source.backgroundMotion),
       timerScale: clampTimerScale(
         typeof source.timerScale === "number" ? source.timerScale : typeof source.timerScale === "string" ? Number(source.timerScale) : DEFAULT_SETTINGS.timerScale
       )
@@ -1049,26 +1112,6 @@
     };
   }
 
-  // src/ui/icons.ts
-  var svg = (body) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">${body}</svg>`;
-  var ICONS = {
-    study: svg(
-      `<path d="M2.5 2.2h6.4c1.3 0 2.3 1 2.3 2.3V13.2H4.2c-.9 0-1.7.7-1.7 1.6V2.2z"/><path d="M11.2 4.2h1.6v7.8c0 .6-.4 1-1 1H6" fill="none" stroke="currentColor" stroke-width="1.3"/>`
-    ),
-    play: svg(`<path d="M4.2 2.6v10.8L13 8 4.2 2.6z"/>`),
-    pause: svg(`<path d="M3.5 2.5h3.2v11H3.5zm5.8 0H12.5v11H9.3z"/>`),
-    skip: svg(`<path d="M2.5 3.2v9.6L10 8 2.5 3.2zM11.2 3.2h2.1v9.6h-2.1z"/>`),
-    reset: svg(
-      `<path d="M8 2.4a5.6 5.6 0 1 1-4.6 8.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.1 5.2V2.6H5.8"/>`
-    ),
-    expand: svg(
-      `<path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/>`
-    ),
-    gear: svg(
-      `<path d="M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z"/><path d="M6.7 1.6h2.6l.3 1.5c.3.1.6.2.9.4l1.4-.6 1.3 2.2-1.1 1.1c.1.3.1.6.1.9s0 .6-.1.9l1.1 1.1-1.3 2.2-1.4-.6c-.3.2-.6.3-.9.4l-.3 1.5H6.7l-.3-1.5c-.3-.1-.6-.2-.9-.4l-1.4.6-1.3-2.2 1.1-1.1A3.6 3.6 0 0 1 3.6 8c0-.3 0-.6.1-.9L2.6 6.1 3.9 3.9l1.4.6c.3-.2.6-.3.9-.4l.5-2.5z"/>`
-    )
-  };
-
   // src/lyrics/detect.ts
   function chooseLyricsSurface(signals) {
     if (signals.spicyPage && signals.spicyFullscreen && signals.documentFullscreen) return "spicy-fullscreen";
@@ -1121,6 +1164,148 @@
     return element;
   }
 
+  // src/ui/icons.ts
+  var svg = (body) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">${body}</svg>`;
+  var ICONS = {
+    study: svg(
+      `<path d="M2.5 2.2h6.4c1.3 0 2.3 1 2.3 2.3V13.2H4.2c-.9 0-1.7.7-1.7 1.6V2.2z"/><path d="M11.2 4.2h1.6v7.8c0 .6-.4 1-1 1H6" fill="none" stroke="currentColor" stroke-width="1.3"/>`
+    ),
+    play: svg(`<path d="M4.2 2.6v10.8L13 8 4.2 2.6z"/>`),
+    pause: svg(`<path d="M3.5 2.5h3.2v11H3.5zm5.8 0H12.5v11H9.3z"/>`),
+    skip: svg(`<path d="M2.5 3.2v9.6L10 8 2.5 3.2zM11.2 3.2h2.1v9.6h-2.1z"/>`),
+    reset: svg(
+      `<path d="M8 2.4a5.6 5.6 0 1 1-4.6 8.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.1 5.2V2.6H5.8"/>`
+    ),
+    expand: svg(
+      `<path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/>`
+    ),
+    gear: svg(
+      `<path d="M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z"/><path d="M6.7 1.6h2.6l.3 1.5c.3.1.6.2.9.4l1.4-.6 1.3 2.2-1.1 1.1c.1.3.1.6.1.9s0 .6-.1.9l1.1 1.1-1.3 2.2-1.4-.6c-.3.2-.6.3-.9.4l-.3 1.5H6.7l-.3-1.5c-.3-.1-.6-.2-.9-.4l-1.4.6-1.3-2.2 1.1-1.1A3.6 3.6 0 0 1 3.6 8c0-.3 0-.6.1-.9L2.6 6.1 3.9 3.9l1.4.6c.3-.2.6-.3.9-.4l.5-2.5z"/>`
+    )
+  };
+
+  // src/ui/placement.ts
+  function shouldShowCluster(input) {
+    return !input.focusOpen && !input.lyricsVisible;
+  }
+  function shouldShowLyricsBadge(input) {
+    return input.lyricsVisible && !input.focusOpen;
+  }
+  function clusterPlacement(input) {
+    if (!input.show || !input.hostFound) return "hide";
+    if (input.alreadyInHost) return "stay";
+    return "attach";
+  }
+
+  // src/ui/dynamic-bg.ts
+  function readBackgroundFrame(doc, settings) {
+    const style = doc.documentElement.style;
+    const color = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+    const item = Spicetify?.Player?.data?.item;
+    let musicPlaying = false;
+    try {
+      musicPlaying = Spicetify?.Player?.isPlaying?.() ?? false;
+    } catch {
+      musicPlaying = false;
+    }
+    return {
+      enabled: settings.dynamicBackground,
+      trackKey: item?.uri ?? "",
+      colors: [color("--study-bg", "#121212"), color("--study-accent", "#1db954"), color("--study-muted", "#535353")],
+      coverUrl: pickCoverUrl([
+        item?.metadata?.image_xlarge_url,
+        item?.metadata?.image_large_url,
+        item?.metadata?.image_url,
+        item?.images?.[0]?.url
+      ]),
+      musicPlaying,
+      reducedMotion: doc.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches === true,
+      motion: settings.backgroundMotion,
+      intensity: settings.backgroundIntensity
+    };
+  }
+  function mountDynamicBackground(host) {
+    const root = host.ownerDocument.createElement("div");
+    root.className = "study-mode-bg";
+    root.setAttribute("aria-hidden", "true");
+    const art = [createArt(host), createArt(host)];
+    const blobs = [0, 1, 2].map(() => {
+      const blob = host.ownerDocument.createElement("span");
+      blob.className = "study-mode-bg-blob";
+      return blob;
+    });
+    const scrim = host.ownerDocument.createElement("span");
+    scrim.className = "study-mode-bg-scrim";
+    root.append(...art, ...blobs, scrim);
+    host.prepend(root);
+    let shown = 0;
+    let cover = "";
+    let signature = "";
+    return {
+      update(input) {
+        const look = backgroundLook(input);
+        root.hidden = !input.enabled;
+        root.classList.toggle("is-moving", look.animate);
+        root.style.setProperty("--study-bg-duration", `${look.durationSec || 34}s`);
+        root.style.setProperty("--study-bg-scrim", String(look.scrim));
+        root.style.setProperty("--study-bg-blur", `${look.blurPx}px`);
+        root.style.setProperty("--study-bg-fade", `${look.crossfadeMs}ms`);
+        paintBlobs(blobs, look);
+        paintCover(art, input, look, () => shown, (next) => {
+          shown = next;
+        }, () => cover, (next) => {
+          cover = next;
+        });
+        signature = `${input.trackKey}|${input.colors.join(",")}|${input.coverUrl ?? ""}|${look.animate}|${look.scrim}`;
+        root.dataset.signature = signature;
+      },
+      destroy() {
+        root.remove();
+      }
+    };
+  }
+  function createArt(host) {
+    const image = host.ownerDocument.createElement("img");
+    image.className = "study-mode-bg-art";
+    image.alt = "";
+    image.draggable = false;
+    return image;
+  }
+  function paintBlobs(blobs, look) {
+    blobs.forEach((blob, index) => {
+      const spec = look.blobs[index];
+      if (!spec) return;
+      blob.style.setProperty("--blob-color", spec.color);
+      blob.style.setProperty("--blob-x", `${spec.x}%`);
+      blob.style.setProperty("--blob-y", `${spec.y}%`);
+      blob.style.setProperty("--blob-size", `${spec.size}%`);
+      blob.style.opacity = String(Math.min(0.95, look.artOpacity + 0.25));
+    });
+  }
+  function paintCover(art, input, look, getShown, setShown, getCover, setCover) {
+    const nextUrl = input.enabled && input.coverUrl ? input.coverUrl : "";
+    art.forEach((image) => {
+      image.style.opacity = "0";
+    });
+    if (!nextUrl) {
+      setCover("");
+      return;
+    }
+    if (nextUrl !== getCover()) {
+      const incoming = 1 - getShown();
+      const image = art[incoming];
+      if (image) {
+        image.src = nextUrl;
+        image.style.opacity = String(look.artOpacity);
+      }
+      setShown(incoming);
+      setCover(nextUrl);
+      return;
+    }
+    const current = art[getShown()];
+    if (current) current.style.opacity = String(look.artOpacity);
+  }
+
   // src/lyrics/overlay.ts
   function mountLyricsOverlay(doc, handlers) {
     const badge = doc.createElement("div");
@@ -1157,6 +1342,7 @@
     );
     let anchored = null;
     let applied = 1;
+    const background = mountDynamicBackground(badge);
     resize.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -1190,13 +1376,18 @@
     return {
       update(view, sizing) {
         const host = findLyricsHost(doc);
+        const show = shouldShowLyricsBadge({
+          lyricsVisible: host !== null,
+          focusOpen: sizing?.focusOpen === true
+        });
         const isRecording = sizing?.recording === true;
         recording.hidden = !isRecording;
         badge.classList.toggle("is-recording", isRecording);
-        if (!host) {
+        background.update(backgroundInput(sizing?.background, show));
+        if (!host || !show) {
           badge.hidden = true;
           badge.dataset.surface = "none";
-          releaseAnchor();
+          if (!host) releaseAnchor();
         } else {
           anchor(host.element);
           const inset = host.surface === "spicy" || host.surface === "spotify" ? 16 : 28;
@@ -1226,6 +1417,7 @@
         toggle.title = view.tooltip;
       },
       destroy() {
+        background.destroy();
         releaseAnchor();
         badge.remove();
       }
@@ -1246,6 +1438,19 @@
       }
       anchored = null;
     }
+  }
+  function backgroundInput(frame, visible2) {
+    return {
+      enabled: frame?.enabled === true,
+      trackKey: frame?.trackKey ?? "",
+      colors: frame?.colors ?? ["#121212", "#1db954", "#535353"],
+      coverUrl: frame?.coverUrl ?? null,
+      musicPlaying: frame?.musicPlaying === true,
+      reducedMotion: frame?.reducedMotion === true,
+      visible: visible2,
+      motion: frame?.motion ?? "calm",
+      intensity: frame?.intensity ?? 70
+    };
   }
   function button(doc, onClick) {
     const element = doc.createElement("button");
@@ -2069,11 +2274,26 @@
   }
 
   // src/ui/cluster.ts
-  var HOST_SELECTORS = [
-    ".main-nowPlayingBar-right > div",
-    ".main-nowPlayingWidget-nowPlaying",
-    ".main-nowPlayingBar-left"
+  var BAR_ROOTS = [
+    ".main-nowPlayingBar-container",
+    ".Root__now-playing-bar",
+    "[data-testid='now-playing-bar']"
   ];
+  var BAR_SLOTS = [".main-nowPlayingBar-right > div", ".main-nowPlayingBar-right", ".main-nowPlayingBar-extraControls"];
+  var PLAY_CONTROLS = ["[data-testid='control-button-playpause']", ".main-playPauseButton-button"];
+  var REJECTED = [
+    ".Root__nav-bar",
+    ".main-navBar-navBar",
+    ".main-yourLibraryX-library",
+    "[data-testid='root-nav-bar']",
+    "#SpicyLyricsPage",
+    "[data-testid='lyrics-container']",
+    ".Root__cinema-view",
+    "#lyrics-cinema",
+    "#study-mode-focus",
+    "#study-mode-panel",
+    "#study-mode-lyrics"
+  ].join(", ");
   function mountTimerCluster(doc, handlers) {
     const cluster = doc.createElement("div");
     cluster.id = "study-mode-cluster";
@@ -2099,45 +2319,46 @@
     cluster.append(toggle, skip2, reset2, settings, focus);
     let observer = null;
     let observed = null;
-    let attachQueued = false;
-    const attach = () => {
-      for (const selector of HOST_SELECTORS) {
-        const host = doc.querySelector(selector);
-        if (!host) continue;
+    let currentHost = null;
+    const place = (show) => {
+      const found = findPlayerBarHost(doc);
+      const action = clusterPlacement({
+        show,
+        hostFound: found !== null,
+        alreadyInHost: found !== null && cluster.parentElement === found.element
+      });
+      if (action === "hide") {
+        cluster.hidden = true;
         cluster.classList.remove("study-mode-floating");
-        if (cluster.parentElement === host) return;
-        if (selector.includes("nowPlayingBar-right")) host.prepend(cluster);
-        else host.appendChild(cluster);
+        if (cluster.parentElement === doc.body) cluster.remove();
+        currentHost = null;
         return;
       }
-      if (!cluster.isConnected) {
-        cluster.classList.add("study-mode-floating");
-        doc.body.appendChild(cluster);
+      if (!found) return;
+      cluster.hidden = false;
+      cluster.classList.remove("study-mode-floating");
+      if (action === "attach") {
+        if (found.prepend) found.element.prepend(cluster);
+        else found.element.append(cluster);
       }
+      currentHost = found.element;
+      watch(found.element);
     };
-    const queueAttach = () => {
-      if (attachQueued) return;
-      attachQueued = true;
-      requestAnimationFrame(() => {
-        attachQueued = false;
-        attach();
-      });
-    };
-    const watch = () => {
-      const root = doc.querySelector(".main-nowPlayingBar-right") ?? doc.querySelector(".main-nowPlayingBar-left") ?? doc.body;
-      if (observed === root) return;
+    const watch = (host) => {
+      const bar = host.closest(BAR_ROOTS.join(", ")) ?? host;
+      if (observed === bar) return;
       observer?.disconnect();
-      observed = root;
-      observer = new MutationObserver(() => queueAttach());
-      observer.observe(root, { childList: true, subtree: true });
+      observed = bar;
+      observer = new MutationObserver(() => {
+        if (currentHost && !currentHost.isConnected) place(!cluster.hidden);
+      });
+      observer.observe(bar, { childList: true });
     };
-    attach();
-    watch();
+    place(true);
     mountTopbar(handlers.onOpen);
     return {
       update(view, sizing) {
-        watch();
-        attach();
+        place(shouldShowCluster({ lyricsVisible: sizing?.lyricsVisible === true, focusOpen: sizing?.focusOpen === true }));
         const host = cluster.parentElement?.getBoundingClientRect();
         const scale = resolveTimerScale({
           mode: sizing?.mode ?? "normal",
@@ -2186,6 +2407,39 @@
     element.setAttribute("aria-label", label);
     return element;
   }
+  function findPlayerBarHost(doc) {
+    for (const selector of BAR_SLOTS) {
+      for (const node of Array.from(doc.querySelectorAll(selector))) {
+        if (!(node instanceof HTMLElement) || rejected(node)) continue;
+        const bar = node.closest(BAR_ROOTS.join(", "));
+        if (bar instanceof HTMLElement && barSized(bar) && node.getBoundingClientRect().height >= 24) {
+          return { element: node, prepend: true };
+        }
+      }
+    }
+    for (const selector of BAR_ROOTS) {
+      for (const node of Array.from(doc.querySelectorAll(selector))) {
+        if (node instanceof HTMLElement && !rejected(node) && barSized(node)) return { element: node, prepend: false };
+      }
+    }
+    for (const selector of PLAY_CONTROLS) {
+      const control = doc.querySelector(selector);
+      if (!(control instanceof HTMLElement) || rejected(control)) continue;
+      let node = control.parentElement;
+      while (node) {
+        if (!rejected(node) && barSized(node)) return { element: node, prepend: false };
+        node = node.parentElement;
+      }
+    }
+    return null;
+  }
+  function rejected(element) {
+    return element.closest(REJECTED) !== null;
+  }
+  function barSized(element) {
+    const rect = element.getBoundingClientRect();
+    return rect.width >= 240 && rect.height >= 48 && rect.height <= 220;
+  }
   function mountTopbar(onOpen) {
     if (!Spicetify?.Topbar?.Button) return;
     try {
@@ -2223,6 +2477,7 @@
     actions.append(toggle, skip2, reset2, fullscreen, exit);
     screen.append(recording, phase, clock, actions);
     doc.body.append(screen);
+    const background = mountDynamicBackground(screen);
     let open = false;
     let previousFocus = null;
     const onKey = (event) => {
@@ -2257,6 +2512,17 @@
       },
       close,
       update(view, flags) {
+        background.update({
+          enabled: flags?.background?.enabled === true,
+          trackKey: flags?.background?.trackKey ?? "",
+          colors: flags?.background?.colors ?? ["#121212", "#1db954", "#535353"],
+          coverUrl: flags?.background?.coverUrl ?? null,
+          musicPlaying: flags?.background?.musicPlaying === true,
+          reducedMotion: flags?.background?.reducedMotion === true,
+          visible: open,
+          motion: flags?.background?.motion ?? "calm",
+          intensity: flags?.background?.intensity ?? 70
+        });
         const isRecording = flags?.recording === true;
         recording.hidden = !isRecording;
         screen.classList.toggle("is-recording", isRecording);
@@ -2276,6 +2542,7 @@
       },
       isOpen: () => open,
       destroy() {
+        background.destroy();
         doc.removeEventListener("keydown", onKey);
         doc.removeEventListener("fullscreenchange", onFullscreenChange);
         close();
@@ -2307,6 +2574,8 @@
   function createPanel(deps) {
     let root = null;
     let weekSignature = "";
+    let background = null;
+    let backgroundHost = null;
     const open = () => {
       if (!Spicetify?.PopupModal) {
         Spicetify?.showNotification?.("Study Mode is still loading.");
@@ -2319,6 +2588,7 @@
         }
       });
       weekSignature = "";
+      syncBackground(root);
       Spicetify.PopupModal.display({ title: "Study Mode", content: root, isLarge: true });
       void deps.loadPlaylists().then((playlists) => {
         if (!root?.isConnected) return;
@@ -2326,11 +2596,21 @@
         fillPlaylists(root, "breakPlaylistUri", playlists);
       });
     };
+    const syncBackground = (host) => {
+      if (backgroundHost !== host || !background) {
+        background?.destroy();
+        background = mountDynamicBackground(host);
+        backgroundHost = host;
+      }
+      const frame = deps.backgroundFrame();
+      background?.update({ ...frame, visible: host.isConnected });
+    };
     return {
       open,
       update(view) {
         if (!root?.isConnected) return;
         paintLive(root, view, deps);
+        syncBackground(root);
         const signature = view.week.map((day) => `${day.date}:${day.focusMs}`).join("|");
         if (signature !== weekSignature) {
           weekSignature = signature;
@@ -2386,6 +2666,17 @@
     <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
     <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
     <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
+    <label class="study-mode-check"><input data-field="dynamicBackground" type="checkbox"> Song-reactive background</label>
+    <label>Background strength <span data-live="bg-strength"></span>
+      <input data-field="backgroundIntensity" type="range" min="20" max="100" step="5" aria-label="Background strength">
+    </label>
+    <label>Background motion
+      <select data-field="backgroundMotion">
+        <option value="off">Still</option>
+        <option value="calm">Calm</option>
+        <option value="flow">Flow</option>
+      </select>
+    </label>
     <label>Timer size
       <select data-field="timerSizeMode">
         <option value="compact">Compact</option>
@@ -2479,6 +2770,9 @@
       deps.setTimerSize("custom", clampTimerScale(readNumber2(root, "timerScale")));
     });
     form.querySelector("[data-action='focus-screen']")?.addEventListener("click", () => deps.openFocus());
+    form.querySelector("[data-field='dynamicBackground']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+    form.querySelector("[data-field='backgroundMotion']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+    form.querySelector("[data-field='backgroundIntensity']")?.addEventListener("change", () => deps.save(collectPartial(root)));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const error = root.querySelector("[data-live='error']");
@@ -2527,6 +2821,15 @@
       sizeSlider.value = String(view.settings.timerScale);
     }
     setText(root, "scale", `${Math.round(view.settings.timerScale * 100)}%`);
+    const strength = field(root, "backgroundIntensity");
+    if (strength instanceof HTMLInputElement && document.activeElement !== strength) {
+      strength.value = String(view.settings.backgroundIntensity);
+    }
+    const motion = field(root, "backgroundMotion");
+    if (motion instanceof HTMLSelectElement && document.activeElement !== motion) {
+      motion.value = view.settings.backgroundMotion;
+    }
+    setText(root, "bg-strength", `${view.settings.backgroundIntensity}%`);
     setText(root, "phase", view.timer.phaseLabel);
     setText(root, "clock", view.timer.timeLabel);
     setText(root, "today", view.todayLabel);
@@ -2589,6 +2892,9 @@
     setChecked(root, "desktopNotifications", settings.desktopNotifications);
     setChecked(root, "chime", settings.chime);
     setChecked(root, "adaptiveColors", settings.adaptiveColors);
+    setChecked(root, "dynamicBackground", settings.dynamicBackground);
+    setValue(root, "backgroundIntensity", String(settings.backgroundIntensity));
+    setValue(root, "backgroundMotion", settings.backgroundMotion);
     setValue(root, "timelapseIntervalSec", String(settings.timelapseIntervalSec));
     setValue(root, "timelapseFps", String(settings.timelapseFps));
     setValue(root, "timelapseTargetSec", String(settings.timelapseTargetSec));
@@ -2624,6 +2930,10 @@
     }
     select.value = currentValue && Array.from(select.options).some((option) => option.value === currentValue) ? currentValue : "";
   }
+  function collectPartial(root) {
+    const collected = collectSettings(root);
+    return collected.ok ? collected.value : {};
+  }
   function collectSettings(root) {
     const focusPlaylistUri = readPlaylist2(root, "focusPlaylistUri");
     const breakPlaylistUri = readPlaylist2(root, "breakPlaylistUri");
@@ -2648,6 +2958,9 @@
         desktopNotifications: readChecked(root, "desktopNotifications"),
         chime: readChecked(root, "chime"),
         adaptiveColors: readChecked(root, "adaptiveColors"),
+        dynamicBackground: readChecked(root, "dynamicBackground"),
+        backgroundIntensity: readNumber2(root, "backgroundIntensity"),
+        backgroundMotion: parseBackgroundMotion(readValue(root, "backgroundMotion")),
         timelapseEnabled: readChecked(root, "timelapseEnabled"),
         timelapseIntervalSec: readNumber2(root, "timelapseIntervalSec"),
         timelapseFps: readNumber2(root, "timelapseFps"),
@@ -2719,16 +3032,8 @@
   color: var(--study-muted, var(--spice-subtext, #b3b3b3));
   transition: background-color 0.5s ease, color 0.5s ease;
 }
-#study-mode-cluster.study-mode-floating {
-  position: fixed;
-  z-index: 9999;
-  left: 16px;
-  bottom: 96px;
-  margin: 0;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: rgba(18, 18, 18, 0.92);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+#study-mode-cluster[hidden] {
+  display: none;
 }
 #study-mode-cluster button {
   display: inline-flex;
@@ -2788,6 +3093,7 @@ html[data-study-theme] #study-mode-cluster {
 }
 
 #study-mode-panel {
+  position: relative;
   color: var(--study-text, var(--spice-text, #fff));
   font-size: 14px;
   line-height: 1.4;
@@ -2935,6 +3241,7 @@ html[data-study-theme] #study-mode-cluster {
 #study-mode-lyrics {
   position: absolute;
   z-index: 40;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: calc(2px * var(--study-timer-scale, 1));
@@ -3101,6 +3408,72 @@ html[data-study-theme] #study-mode-cluster {
 #study-mode-panel video[data-camera-preview][hidden] {
   display: none;
 }
+#study-mode-focus > :not(.study-mode-bg),
+#study-mode-panel > :not(.study-mode-bg),
+#study-mode-lyrics > :not(.study-mode-bg) {
+  position: relative;
+  z-index: 1;
+}
+.study-mode-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.study-mode-bg[hidden] {
+  display: none;
+}
+.study-mode-bg-art,
+.study-mode-bg-blob,
+.study-mode-bg-scrim {
+  position: absolute;
+  inset: 0;
+}
+.study-mode-bg-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.2);
+  filter: blur(var(--study-bg-blur, 48px));
+  opacity: 0;
+  transition: opacity var(--study-bg-fade, 900ms) ease;
+}
+.study-mode-bg-blob {
+  inset: auto;
+  left: var(--blob-x, 20%);
+  top: var(--blob-y, 20%);
+  width: var(--blob-size, 55%);
+  height: var(--blob-size, 55%);
+  border-radius: 50%;
+  background: var(--blob-color, #1db954);
+  filter: blur(var(--study-bg-blur, 48px));
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+}
+.study-mode-bg.is-moving .study-mode-bg-blob {
+  animation: study-bg-drift var(--study-bg-duration, 34s) ease-in-out infinite;
+}
+.study-mode-bg.is-moving .study-mode-bg-blob:nth-child(3) {
+  animation-duration: calc(var(--study-bg-duration, 34s) * 1.35);
+  animation-direction: reverse;
+}
+.study-mode-bg-scrim {
+  background: color-mix(in srgb, var(--study-bg, #0e0e0e) calc(var(--study-bg-scrim, 0.68) * 100%), transparent);
+}
+@keyframes study-bg-drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(8%, -6%, 0) scale(1.08); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .study-mode-bg.is-moving .study-mode-bg-blob,
+  .study-mode-bg-art {
+    animation: none;
+    transition: none;
+  }
+}
 `;
   function injectStyles(doc = document) {
     if (doc.getElementById("study-mode-styles")) return;
@@ -3194,7 +3567,8 @@ html[data-study-theme] #study-mode-cluster {
         void timelapse.save(controller.getSettings());
       },
       setTimerSize: applySize,
-      openFocus: () => focus.toggle()
+      openFocus: () => focus.toggle(),
+      backgroundFrame: () => readBackgroundFrame(document, controller.getSettings())
     });
     const theme = createThemeSync(document);
     const handlers = {
@@ -3230,10 +3604,20 @@ html[data-study-theme] #study-mode-cluster {
         console.error("[study-mode] timelapse", error);
       }
       const recording = timelapse.isRecording();
-      const sizing = { mode: settings.timerSizeMode, scale: settings.timerScale, recording };
+      const lyricsVisible = findLyricsHost(document) !== null;
+      const focusOpen = focus.isOpen();
+      const background = readBackgroundFrame(document, settings);
+      const sizing = {
+        mode: settings.timerSizeMode,
+        scale: settings.timerScale,
+        recording,
+        lyricsVisible,
+        focusOpen,
+        background
+      };
       cluster.update(view.timer, sizing);
       lyrics.update(view.timer, sizing);
-      focus.update(view.timer, { recording });
+      focus.update(view.timer, { recording, background });
       panel.update(view);
       theme.sync(settings.adaptiveColors);
     };

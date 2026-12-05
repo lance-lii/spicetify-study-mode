@@ -1,10 +1,11 @@
 import type { TimerView } from "../timer/view.js";
+import { mountDynamicBackground, type BackgroundFrame } from "./dynamic-bg.js";
 import { ICONS } from "./icons.js";
 
 export interface FocusScreen {
   toggle(): void;
   close(): void;
-  update(view: TimerView, flags?: { recording?: boolean }): void;
+  update(view: TimerView, flags?: { recording?: boolean; background?: BackgroundFrame }): void;
   isOpen(): boolean;
   destroy(): void;
 }
@@ -45,6 +46,7 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
   actions.append(toggle, skip, reset, fullscreen, exit);
   screen.append(recording, phase, clock, actions);
   doc.body.append(screen);
+  const background = mountDynamicBackground(screen);
 
   let open = false;
   let previousFocus: HTMLElement | null = null;
@@ -86,6 +88,17 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
     },
     close,
     update(view, flags) {
+      background.update({
+        enabled: flags?.background?.enabled === true,
+        trackKey: flags?.background?.trackKey ?? "",
+        colors: flags?.background?.colors ?? ["#121212", "#1db954", "#535353"],
+        coverUrl: flags?.background?.coverUrl ?? null,
+        musicPlaying: flags?.background?.musicPlaying === true,
+        reducedMotion: flags?.background?.reducedMotion === true,
+        visible: open,
+        motion: flags?.background?.motion ?? "calm",
+        intensity: flags?.background?.intensity ?? 70,
+      });
       const isRecording = flags?.recording === true;
       recording.hidden = !isRecording;
       screen.classList.toggle("is-recording", isRecording);
@@ -105,6 +118,7 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers): 
     },
     isOpen: () => open,
     destroy() {
+      background.destroy();
       doc.removeEventListener("keydown", onKey);
       doc.removeEventListener("fullscreenchange", onFullscreenChange);
       close();

@@ -38,6 +38,7 @@ interface SpicetifyGlobal {
   Player: {
     data?: SpicetifyPlayerState | null;
     playUri: (uri: string, context?: Record<string, unknown>, options?: Record<string, unknown>) => Promise<void>;
+    isPlaying?: () => boolean;
     play: () => void;
     pause: () => void;
     seek: (position: number) => void;

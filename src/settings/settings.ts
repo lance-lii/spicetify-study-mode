@@ -1,4 +1,5 @@
 import { clampTimerScale, parseTimerSizeMode, type TimerSizeMode } from "../layout/size.js";
+import { clampBackgroundIntensity, parseBackgroundMotion, type BackgroundMotion } from "../theme/background.js";
 import type { TimerConfig } from "../timer/machine.js";
 import { normalizePlaylistUri } from "../playlists/uri.js";
 
@@ -32,6 +33,11 @@ export interface Settings {
   timerSizeMode: TimerSizeMode;
   /** Used when the mode is custom, and remembered when a preset is chosen. */
   timerScale: number;
+  /** Blurred cover and color blobs behind the focus screen, panel, and lyrics badge. */
+  dynamicBackground: boolean;
+  /** 20–100. Higher is more of the cover and less of the scrim. */
+  backgroundIntensity: number;
+  backgroundMotion: BackgroundMotion;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -57,6 +63,9 @@ export const DEFAULT_SETTINGS: Settings = {
   timelapseOverlayBlocks: true,
   timerSizeMode: "normal",
   timerScale: 1,
+  dynamicBackground: true,
+  backgroundIntensity: 70,
+  backgroundMotion: "calm",
 };
 
 export function sanitizeSettings(input: unknown): Settings {
@@ -88,6 +97,15 @@ export function sanitizeSettings(input: unknown): Settings {
     timelapseOverlayDate: readBoolean(source.timelapseOverlayDate, DEFAULT_SETTINGS.timelapseOverlayDate),
     timelapseOverlayBlocks: readBoolean(source.timelapseOverlayBlocks, DEFAULT_SETTINGS.timelapseOverlayBlocks),
     timerSizeMode: parseTimerSizeMode(source.timerSizeMode),
+    dynamicBackground: readBoolean(source.dynamicBackground, DEFAULT_SETTINGS.dynamicBackground),
+    backgroundIntensity: clampBackgroundIntensity(
+      typeof source.backgroundIntensity === "number"
+        ? source.backgroundIntensity
+        : typeof source.backgroundIntensity === "string"
+          ? Number(source.backgroundIntensity)
+          : DEFAULT_SETTINGS.backgroundIntensity,
+    ),
+    backgroundMotion: parseBackgroundMotion(source.backgroundMotion),
     timerScale: clampTimerScale(
       typeof source.timerScale === "number"
         ? source.timerScale
