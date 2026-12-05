@@ -2,20 +2,22 @@
 
 [![CI](https://github.com/lance-lii/spicetify-study-mode/actions/workflows/ci.yml/badge.svg)](https://github.com/lance-lii/spicetify-study-mode/actions/workflows/ci.yml)
 
-A Pomodoro timer that lives in the Spotify desktop player bar. Focus blocks play a playlist you choose (lo-fi, instrumental, whatever actually helps you work). Breaks switch to a second playlist. When a block ends you get a chime and, if you want it, a desktop notification. Focus time, your streak, and a 7-day chart stay on your machine.
+A Pomodoro timer that lives in the Spotify desktop player bar and follows you into the lyrics view. Focus blocks play a playlist you choose (lo-fi, instrumental, whatever actually helps you work). Breaks switch to a second playlist. When a block ends you get a chime and, if you want it, a desktop notification. Focus time, your streak, and a 7-day chart stay on your machine. The timer can take its colors from the song that is playing.
 
 Study Mode is a [Spicetify](https://spicetify.app) extension for Spicetify CLI 2.46 or newer and Spotify 1.3.x. It does not talk to any server.
 
 ![Study Mode in the Spotify player bar](assets/preview.png)
 
-<!-- Replace assets/preview.png with a screenshot or GIF of the timer running inside Spotify. -->
+<!-- Replace assets/preview.png with a screenshot or GIF of the timer in Spotify, including the lyrics badge. -->
 
 ## Features
 
 - Focus, short break, and long break blocks. Defaults are 25, 5, and 15 minutes, with a long break every 4 focus blocks.
 - Plays your focus playlist during focus and your break playlist during breaks. Each playlist resumes near where it left off when Spotify allows it.
 - Compact controls in the player bar: start, pause, skip, and reset, plus the time remaining. A top-bar button opens the full panel.
-- Settings for durations, both playlists (pick from your library or paste a URI), auto-start, a short volume dip on playlist changes, desktop notifications, and a chime.
+- The same badge floats on the lyrics view: Spotify's lyrics page and cinema view, and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) including its cinema and fullscreen layouts. It hides when those views are not open.
+- Colors follow the song. Spicy Lyrics' cover-color layer is used when it is on screen; otherwise the palette comes from the album art. Text stays light or dark so it stays readable. Turn this off to keep the static theme.
+- Settings for durations, both playlists (pick from your library or paste a URI), auto-start, a short volume dip on playlist changes, desktop notifications, a chime, and adaptive colors.
 - Stats stored in `localStorage`: today's focus time, a daily streak, and a weekly bar chart. Export CSV or JSON, or clear the history.
 - The timer survives a reload. If Spotify was closed past the next block, that missed time is not counted as focus.
 
@@ -64,6 +66,7 @@ spicetify apply
 4. Pause freezes the countdown and pauses Spotify. Start continues the same block and the same track.
 5. Skip ends the block early. A skipped focus block is not added to your stats. Reset returns to an idle focus block and pauses playback if the timer was running. Reset does not delete history.
 6. When a focus block finishes, Study Mode logs it, chimes, and switches to the break playlist. After the configured number of focus blocks, the next break is the long one. Then the set starts over.
+7. Open lyrics (Spotify's lyrics button, or Spicy Lyrics) and the same countdown sits over that view. Start, pause, skip, and reset work from the badge. Close the lyrics view and the badge goes away; the player-bar timer stays.
 
 If auto-start is off, the next block waits at full length until you press Start. The previous playlist keeps playing until you do.
 
@@ -82,10 +85,29 @@ A block that was actually running is still counted if it ends while Spotify is c
 | Dip the volume | off | Briefly lower the volume while the playlist changes, then restore it |
 | Desktop notification | on | Ask the OS to show a notification in addition to Spotify's own bubble |
 | Chime | on | Play a short tone generated in the client. No audio file is downloaded |
+| Match colors to the current song | on | Tint the player bar, the settings panel, and the lyrics badge from the song. Off leaves the static theme |
 
 Stats and settings are stored under `study-mode:*` keys in Spicetify's local storage. Export from the panel writes a CSV or JSON file on your computer.
 
 The streak counts consecutive local days with at least one finished focus block. If you have not finished one today, yesterday's streak still stands until the day is over.
+
+## Lyrics and color
+
+The badge looks for, in order:
+
+- `#SpicyLyricsPage`, including the `Fullscreen` class Spicy uses for cinema and for real fullscreen. Document fullscreen tells those two apart.
+- Spotify's full-panel lyrics view (`.Root__cinema-view` or `#lyrics-cinema`).
+- A native lyrics container (`[data-testid="lyrics-container"]`, the older lyrics container class, or a lyrics line).
+
+If none of those are on screen, nothing is overlaid. A separate Spicy cinema window (a different document or picture-in-picture window) is not drawn into; the badge only follows lyrics that live in this Spotify window.
+
+Color order when adaptive colors are on:
+
+1. Spicy's Cover Colors layer (`--DeepColor`, `--WashColor`, `--HighContrastColor` on `.ColorBackground`).
+2. Spotify's `--lyrics-color-background`, when the lyrics view sets it.
+3. `Spicetify.colorExtractor` on the album, then the track. If that fails, `Spicetify.extractColorPreset` on the cover image.
+
+Spicy's canvas, shader, and background-video frames are not sampled. When that style is on and the cover-color variables are absent, the timer uses the album art instead of the pixels in the video. If no color can be read, the static theme stays. Changes ease over about half a second on song change.
 
 ## Develop
 
@@ -101,15 +123,17 @@ npm run build
 
 `npm run build` writes a single file to `dist/study-mode.js`. `npm run dev` rebuilds it when `src/` changes. Copy that file into the Extensions folder and run `spicetify apply` to try it in Spotify.
 
-The timer state machine, stats, playlist parsing, and playback decisions are plain TypeScript with no Spotify dependency. UI code is the only part that touches `Spicetify.Player`, `Platform`, `PopupModal`, `Playbar`, `Topbar`, and `LocalStorage`. The entry waits until those APIs exist, because Spotify loads them after the extension script.
+The timer state machine, stats, playlist parsing, playback decisions, palette choice, and lyrics-view choice are plain TypeScript with no Spotify dependency. UI code is the only part that touches `Spicetify.Player`, `Platform`, `PopupModal`, `Playbar`, `Topbar`, `LocalStorage`, and `colorExtractor`. The entry waits until those APIs exist, because Spotify loads them after the extension script.
 
 ```text
 src/timer/       countdown state machine
 src/stats/       today, streak, week, CSV and JSON
 src/playback/    when to switch or resume a playlist
+src/theme/       palette choice and contrast
+src/lyrics/      which lyrics view is open, and the badge
 src/app/         wires the timer to playback, storage, and notifications
 src/ui/          player-bar cluster and settings panel
-src/platform/    Spicetify adapters
+src/platform/    Spicetify adapters, including color extraction
 ```
 
 ## Contributing

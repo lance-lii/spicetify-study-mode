@@ -149,7 +149,8 @@
     volumeDipRatio: 0.4,
     volumeDipHoldMs: 1200,
     desktopNotifications: true,
-    chime: true
+    chime: true,
+    adaptiveColors: true
   };
   function sanitizeSettings(input) {
     const source = input && typeof input === "object" ? input : {};
@@ -170,7 +171,8 @@
       volumeDipRatio: readRatio(source.volumeDipRatio, DEFAULT_SETTINGS.volumeDipRatio),
       volumeDipHoldMs: readNumber(source.volumeDipHoldMs, DEFAULT_SETTINGS.volumeDipHoldMs, 200, 5e3),
       desktopNotifications: readBoolean(source.desktopNotifications, DEFAULT_SETTINGS.desktopNotifications),
-      chime: readBoolean(source.chime, DEFAULT_SETTINGS.chime)
+      chime: readBoolean(source.chime, DEFAULT_SETTINGS.chime),
+      adaptiveColors: readBoolean(source.adaptiveColors, DEFAULT_SETTINGS.adaptiveColors)
     };
   }
   function toTimerConfig(settings) {
@@ -993,6 +995,415 @@
     )
   };
 
+  // src/lyrics/detect.ts
+  function chooseLyricsSurface(signals) {
+    if (signals.spicyPage && signals.spicyFullscreen && signals.documentFullscreen) return "spicy-fullscreen";
+    if (signals.spicyPage && signals.spicyFullscreen) return "spicy-cinema";
+    if (signals.spicyPage) return "spicy";
+    if (signals.nativeCinema) return "spotify-cinema";
+    if (signals.documentFullscreen && signals.nativeLyrics) return "spotify-fullscreen";
+    if (signals.nativeLyrics) return "spotify";
+    return "none";
+  }
+
+  // src/lyrics/host.ts
+  var MIN_EDGE = 80;
+  function readLyricsSignals(doc) {
+    const spicy = visible(doc.querySelector("#SpicyLyricsPage"));
+    return {
+      spicyPage: spicy !== null,
+      spicyFullscreen: spicy?.classList.contains("Fullscreen") ?? false,
+      documentFullscreen: doc.fullscreenElement != null,
+      nativeCinema: visible(doc.querySelector(".Root__cinema-view, #lyrics-cinema")) !== null,
+      nativeLyrics: visible(
+        doc.querySelector(
+          '[data-testid="lyrics-container"], .lyrics-lyricsContainer-LyricsContainer, [data-testid="lyrics-line"]'
+        )
+      ) !== null
+    };
+  }
+  function findLyricsHost(doc) {
+    const surface = chooseLyricsSurface(readLyricsSignals(doc));
+    const element = hostElement(doc, surface);
+    if (!element) return null;
+    return { element, surface };
+  }
+  function hostElement(doc, surface) {
+    if (surface === "spicy" || surface === "spicy-cinema" || surface === "spicy-fullscreen") {
+      return visible(doc.querySelector("#SpicyLyricsPage"));
+    }
+    if (surface === "spotify-cinema") {
+      return visible(doc.querySelector(".Root__cinema-view")) ?? visible(doc.querySelector("#lyrics-cinema"));
+    }
+    if (surface === "spotify" || surface === "spotify-fullscreen") {
+      return visible(doc.querySelector('[data-testid="lyrics-container"]')) ?? visible(doc.querySelector(".lyrics-lyricsContainer-LyricsContainer")) ?? visible(doc.querySelector('[data-testid="lyrics-line"]')?.parentElement ?? null);
+    }
+    return null;
+  }
+  function visible(element) {
+    if (!(element instanceof HTMLElement)) return null;
+    const rect = element.getBoundingClientRect();
+    if (rect.width < MIN_EDGE || rect.height < MIN_EDGE) return null;
+    return element;
+  }
+
+  // src/lyrics/overlay.ts
+  function mountLyricsOverlay(doc, handlers) {
+    const badge = doc.createElement("div");
+    badge.id = "study-mode-lyrics";
+    badge.hidden = true;
+    badge.dataset.surface = "none";
+    const toggle = button(doc, handlers.onToggle);
+    const icon = doc.createElement("span");
+    icon.className = "study-mode-icon";
+    const phase = doc.createElement("span");
+    phase.className = "study-mode-phase";
+    const readout = doc.createElement("span");
+    readout.className = "study-mode-readout";
+    toggle.append(icon, phase, readout);
+    badge.append(
+      toggle,
+      iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip),
+      iconButton(doc, "Reset the timer", ICONS.reset, handlers.onReset),
+      iconButton(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen)
+    );
+    let anchored = null;
+    return {
+      update(view) {
+        const host = findLyricsHost(doc);
+        if (!host) {
+          badge.hidden = true;
+          badge.dataset.surface = "none";
+          releaseAnchor();
+        } else {
+          anchor(host.element);
+          const inset = host.surface === "spicy" || host.surface === "spotify" ? 16 : 28;
+          badge.hidden = false;
+          badge.dataset.surface = host.surface;
+          badge.style.top = `${inset}px`;
+          badge.style.right = "16px";
+        }
+        phase.textContent = view.phaseLabel;
+        readout.textContent = view.timeLabel;
+        if (icon.dataset.icon !== view.primaryAction) {
+          icon.dataset.icon = view.primaryAction;
+          icon.innerHTML = view.primaryAction === "pause" ? ICONS.pause : ICONS.play;
+        }
+        toggle.setAttribute("aria-label", view.tooltip);
+        toggle.title = view.tooltip;
+      },
+      destroy() {
+        releaseAnchor();
+        badge.remove();
+      }
+    };
+    function anchor(host) {
+      if (anchored !== host) releaseAnchor();
+      if (getComputedStyle(host).position === "static") {
+        host.dataset.studyPositioned = "1";
+        host.style.position = "relative";
+      }
+      anchored = host;
+      if (badge.parentElement !== host) host.append(badge);
+    }
+    function releaseAnchor() {
+      if (anchored?.dataset.studyPositioned === "1") {
+        anchored.style.position = "";
+        delete anchored.dataset.studyPositioned;
+      }
+      anchored = null;
+    }
+  }
+  function button(doc, onClick) {
+    const element = doc.createElement("button");
+    element.type = "button";
+    element.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onClick();
+    });
+    return element;
+  }
+  function iconButton(doc, label, icon, onClick) {
+    const element = button(doc, onClick);
+    element.innerHTML = icon;
+    element.title = label;
+    element.setAttribute("aria-label", label);
+    return element;
+  }
+
+  // src/theme/color.ts
+  var TEXT_CONTRAST = 4.5;
+  var ACCENT_CONTRAST = 3;
+  var BLACK = { r: 0, g: 0, b: 0 };
+  var WHITE = { r: 255, g: 255, b: 255 };
+  function parseColor(input) {
+    if (!input) return null;
+    const value = input.trim();
+    const hex = value.match(/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hex?.[1]) {
+      const body = hex[1].length === 3 ? hex[1].replace(/./g, (channel) => channel + channel) : hex[1];
+      return {
+        r: Number.parseInt(body.slice(0, 2), 16),
+        g: Number.parseInt(body.slice(2, 4), 16),
+        b: Number.parseInt(body.slice(4, 6), 16)
+      };
+    }
+    const fn = value.match(/^rgba?\(\s*([\d.]+)[%]?\s*,\s*([\d.]+)[%]?\s*,\s*([\d.]+)/i);
+    if (fn?.[1] && fn[2] && fn[3]) return channels(fn[1], fn[2], fn[3]);
+    const tuple = value.match(/^([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*[\d.]+)?$/);
+    if (tuple?.[1] && tuple[2] && tuple[3]) return channels(tuple[1], tuple[2], tuple[3]);
+    return null;
+  }
+  function relativeLuminance(rgb) {
+    return 0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b);
+  }
+  function contrastRatio(a, b) {
+    const left = relativeLuminance(a);
+    const right = relativeLuminance(b);
+    const lighter = Math.max(left, right);
+    const darker = Math.min(left, right);
+    return (lighter + 0.05) / (darker + 0.05);
+  }
+  function selectPalette(input) {
+    if (!input.adaptive) return null;
+    const spicy = fromSpicy(input.spicy);
+    const lyrics = fromLyrics(input.lyricsBackground);
+    const artwork = fromArtwork(input.artwork);
+    const chosen = spicy ?? lyrics ?? artwork;
+    if (!chosen) return null;
+    const background = tuneBackground(chosen.background);
+    const text = bestText(background);
+    const accent = tuneAccent(chosen.accent ?? text, background, text);
+    return {
+      background: toHex(background),
+      accent: toHex(accent),
+      text: toHex(text),
+      muted: toHex(mix(text, background, 0.45)),
+      onAccent: toHex(bestText(accent)),
+      source: chosen.source
+    };
+  }
+  function fromSpicy(channels2) {
+    if (!channels2) return null;
+    const background = parseColor(channels2.deep) ?? parseColor(channels2.high);
+    if (!background) return null;
+    return {
+      background,
+      accent: parseColor(channels2.wash) ?? parseColor(channels2.high),
+      source: "spicy"
+    };
+  }
+  function fromLyrics(value) {
+    const background = parseColor(value);
+    if (!background) return null;
+    return { background, accent: null, source: "lyrics" };
+  }
+  function fromArtwork(colors) {
+    if (!colors) return null;
+    const background = parseColor(colors.darkVibrant) ?? parseColor(colors.prominent) ?? parseColor(colors.vibrant);
+    if (!background) return null;
+    return {
+      background,
+      accent: parseColor(colors.vibrant) ?? parseColor(colors.lightVibrant),
+      source: "artwork"
+    };
+  }
+  function tuneBackground(background) {
+    let current = background;
+    for (let step = 0; step < 8; step += 1) {
+      if (contrastRatio(bestText(current), current) >= TEXT_CONTRAST) return current;
+      const toward = relativeLuminance(current) > 0.4 ? BLACK : WHITE;
+      current = mix(current, toward, 0.22);
+    }
+    return current;
+  }
+  function tuneAccent(accent, background, text) {
+    let current = accent;
+    for (let step = 0; step < 6; step += 1) {
+      if (contrastRatio(current, background) >= ACCENT_CONTRAST) return current;
+      current = mix(current, text, 0.4);
+    }
+    return contrastRatio(current, background) >= ACCENT_CONTRAST ? current : text;
+  }
+  function bestText(background) {
+    return contrastRatio(WHITE, background) >= contrastRatio(BLACK, background) ? WHITE : BLACK;
+  }
+  function mix(a, b, amountOfB) {
+    const t = Math.min(1, Math.max(0, amountOfB));
+    return {
+      r: a.r + (b.r - a.r) * t,
+      g: a.g + (b.g - a.g) * t,
+      b: a.b + (b.b - a.b) * t
+    };
+  }
+  function channels(r, g, b) {
+    const red = Number(r);
+    const green = Number(g);
+    const blue = Number(b);
+    if (![red, green, blue].every(Number.isFinite)) return null;
+    return {
+      r: clampChannel(red),
+      g: clampChannel(green),
+      b: clampChannel(blue)
+    };
+  }
+  function clampChannel(value) {
+    return Math.min(255, Math.max(0, value));
+  }
+  function linear(channel) {
+    const s = clampChannel(channel) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  }
+  function toHex(rgb) {
+    return `#${byte(rgb.r)}${byte(rgb.g)}${byte(rgb.b)}`;
+  }
+  function byte(value) {
+    return Math.round(clampChannel(value)).toString(16).padStart(2, "0");
+  }
+
+  // src/platform/theme.ts
+  var THEME_VARS = ["--study-bg", "--study-accent", "--study-text", "--study-muted", "--study-on-accent"];
+  function applyTimerColors(doc, colors) {
+    const root = doc.documentElement;
+    if (!colors) {
+      for (const name of THEME_VARS) root.style.removeProperty(name);
+      delete root.dataset.studyTheme;
+      return;
+    }
+    root.style.setProperty("--study-bg", colors.background);
+    root.style.setProperty("--study-accent", colors.accent);
+    root.style.setProperty("--study-text", colors.text);
+    root.style.setProperty("--study-muted", colors.muted);
+    root.style.setProperty("--study-on-accent", colors.onAccent);
+    root.dataset.studyTheme = colors.source;
+  }
+  function createThemeSync(doc) {
+    const cache = /* @__PURE__ */ new Map();
+    let pendingKey = null;
+    let enabled = false;
+    const paint = () => {
+      if (!enabled) {
+        applyTimerColors(doc, null);
+        return;
+      }
+      const trackKey = currentTrackKey();
+      applyTimerColors(
+        doc,
+        selectPalette({
+          adaptive: true,
+          spicy: readSpicyChannels(doc),
+          lyricsBackground: readLyricsBackground(doc),
+          artwork: trackKey ? cache.get(trackKey) ?? null : null
+        })
+      );
+    };
+    return {
+      sync(adaptive) {
+        enabled = adaptive;
+        paint();
+        const trackKey = currentTrackKey();
+        if (!adaptive || !trackKey || cache.has(trackKey) || pendingKey === trackKey) return;
+        pendingKey = trackKey;
+        void loadArtwork(trackKey).then((artwork) => {
+          cache.set(trackKey, artwork);
+          if (cache.size > 32) {
+            const oldest = cache.keys().next().value;
+            if (oldest) cache.delete(oldest);
+          }
+          if (pendingKey === trackKey) pendingKey = null;
+          if (!enabled || currentTrackKey() !== trackKey) return;
+          paint();
+        }).catch((error) => {
+          if (pendingKey === trackKey) pendingKey = null;
+          console.error("[study-mode] color extraction failed", error);
+        });
+      }
+    };
+  }
+  function currentTrackKey() {
+    const uri = Spicetify?.Player?.data?.item?.uri;
+    return typeof uri === "string" && uri ? uri : null;
+  }
+  function readSpicyChannels(doc) {
+    const layer = doc.querySelector("#SpicyLyricsPage .ColorBackground") ?? doc.querySelector("#SpicyLyricsPage .spicy-dynamic-bg");
+    return {
+      deep: cssVariable(layer, "--DeepColor"),
+      wash: cssVariable(layer, "--WashColor"),
+      high: cssVariable(layer, "--HighContrastColor")
+    };
+  }
+  function readLyricsBackground(doc) {
+    const styled = doc.querySelector("[style*='--lyrics-color-background']");
+    const inline = styled ? cssVariable(styled, "--lyrics-color-background") : null;
+    if (inline) return inline;
+    const host = doc.querySelector(".Root__cinema-view, #lyrics-cinema, [data-testid='lyrics-container']");
+    return cssVariable(host, "--lyrics-color-background");
+  }
+  function cssVariable(element, name) {
+    if (!element) return null;
+    const inline = element.style.getPropertyValue(name).trim();
+    if (inline) return inline;
+    const computed = getComputedStyle(element).getPropertyValue(name).trim();
+    return computed || null;
+  }
+  async function loadArtwork(trackKey) {
+    const candidates = coverCandidates(trackKey);
+    if (Spicetify?.colorExtractor) {
+      for (const uri of candidates) {
+        try {
+          const colors = await Spicetify.colorExtractor(uri);
+          const artwork = {
+            vibrant: colors?.VIBRANT ?? null,
+            darkVibrant: colors?.DARK_VIBRANT ?? null,
+            lightVibrant: colors?.LIGHT_VIBRANT ?? null,
+            prominent: colors?.PROMINENT ?? null
+          };
+          if (parseColor(artwork.vibrant) || parseColor(artwork.darkVibrant) || parseColor(artwork.prominent)) {
+            return artwork;
+          }
+        } catch {
+        }
+      }
+    }
+    const image = candidates.find((value) => value.startsWith("http") || value.startsWith("spotify:image:"));
+    if (!image || !Spicetify?.extractColorPreset) return null;
+    try {
+      const presets = await Spicetify.extractColorPreset(image);
+      const first = presets?.find((preset) => preset && !preset.isFallback) ?? presets?.[0];
+      if (!first) return null;
+      return {
+        vibrant: colorToCss(first.colorRaw),
+        lightVibrant: colorToCss(first.colorLight),
+        darkVibrant: colorToCss(first.colorDark)
+      };
+    } catch {
+      return null;
+    }
+  }
+  function coverCandidates(trackKey) {
+    const item = Spicetify?.Player?.data?.item;
+    const values = [
+      item?.album?.uri,
+      trackKey,
+      item?.metadata?.image_xlarge_url,
+      item?.metadata?.image_large_url,
+      item?.metadata?.image_url,
+      item?.images?.[0]?.url
+    ];
+    return values.filter((value) => typeof value === "string" && value.length > 0);
+  }
+  function colorToCss(value) {
+    if (typeof value === "string" && parseColor(value)) return value;
+    if (!value || typeof value !== "object") return null;
+    const record = value;
+    if (typeof record.hex === "string" && parseColor(record.hex)) return record.hex;
+    if (typeof record.red === "number" && typeof record.green === "number" && typeof record.blue === "number") {
+      return `rgb(${record.red}, ${record.green}, ${record.blue})`;
+    }
+    return null;
+  }
+
   // src/ui/cluster.ts
   var HOST_SELECTORS = [
     ".main-nowPlayingBar-right > div",
@@ -1004,7 +1415,7 @@
     cluster.id = "study-mode-cluster";
     cluster.dataset.phase = "focus";
     cluster.dataset.status = "idle";
-    const toggle = button(doc, handlers.onToggle);
+    const toggle = button2(doc, handlers.onToggle);
     const icon = doc.createElement("span");
     icon.className = "study-mode-icon";
     icon.innerHTML = ICONS.play;
@@ -1013,9 +1424,9 @@
     const readout = doc.createElement("span");
     readout.className = "study-mode-readout";
     toggle.append(icon, phase, readout);
-    const skip2 = iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
-    const reset2 = iconButton(doc, "Reset the timer", ICONS.reset, handlers.onReset);
-    const settings = iconButton(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen);
+    const skip2 = iconButton2(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
+    const reset2 = iconButton2(doc, "Reset the timer", ICONS.reset, handlers.onReset);
+    const settings = iconButton2(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen);
     cluster.append(toggle, skip2, reset2, settings);
     let observer = null;
     let observed = null;
@@ -1076,7 +1487,7 @@
       }
     };
   }
-  function button(doc, onClick) {
+  function button2(doc, onClick) {
     const element = doc.createElement("button");
     element.type = "button";
     element.addEventListener("click", (event) => {
@@ -1086,8 +1497,8 @@
     });
     return element;
   }
-  function iconButton(doc, label, icon, onClick) {
-    const element = button(doc, onClick);
+  function iconButton2(doc, label, icon, onClick) {
+    const element = button2(doc, onClick);
     element.innerHTML = icon;
     element.title = label;
     element.setAttribute("aria-label", label);
@@ -1197,6 +1608,7 @@
     </label>
     <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
     <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
+    <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
     <div class="study-mode-actions">
       <button type="submit" class="study-mode-primary">Save settings</button>
     </div>
@@ -1297,6 +1709,7 @@
     setChecked(root, "volumeDipEnabled", settings.volumeDipEnabled);
     setChecked(root, "desktopNotifications", settings.desktopNotifications);
     setChecked(root, "chime", settings.chime);
+    setChecked(root, "adaptiveColors", settings.adaptiveColors);
     paintDip(root);
   }
   function fillPlaylists(root, name, playlists) {
@@ -1345,7 +1758,8 @@
         volumeDipEnabled: readChecked(root, "volumeDipEnabled"),
         volumeDipRatio: readNumber2(root, "volumeDipRatio"),
         desktopNotifications: readChecked(root, "desktopNotifications"),
-        chime: readChecked(root, "chime")
+        chime: readChecked(root, "chime"),
+        adaptiveColors: readChecked(root, "adaptiveColors")
       }
     };
   }
@@ -1400,7 +1814,8 @@
   height: 32px;
   max-width: 100%;
   -webkit-app-region: no-drag;
-  color: var(--spice-subtext, #b3b3b3);
+  color: var(--study-muted, var(--spice-subtext, #b3b3b3));
+  transition: background-color 0.5s ease, color 0.5s ease;
 }
 #study-mode-cluster.study-mode-floating {
   position: fixed;
@@ -1429,18 +1844,23 @@
   font: inherit;
 }
 #study-mode-cluster button:hover {
-  color: var(--spice-text, #fff);
+  color: var(--study-text, var(--spice-text, #fff));
   background: rgba(255, 255, 255, 0.08);
 }
 #study-mode-cluster button:focus-visible {
-  outline: 2px solid var(--spice-button, #1ed760);
+  outline: 2px solid var(--study-accent, var(--spice-button, #1ed760));
   outline-offset: 1px;
 }
+html[data-study-theme] #study-mode-cluster {
+  background: color-mix(in srgb, var(--study-bg) 82%, transparent);
+  color: var(--study-text);
+  border-radius: 999px;
+}
 #study-mode-cluster.is-running {
-  color: var(--spice-text, #fff);
+  color: var(--study-text, var(--spice-text, #fff));
 }
 #study-mode-cluster.is-running .study-mode-readout {
-  color: var(--spice-button, #1ed760);
+  color: var(--study-accent, var(--spice-button, #1ed760));
 }
 #study-mode-cluster .study-mode-readout,
 #study-mode-cluster .study-mode-phase {
@@ -1450,7 +1870,7 @@
 #study-mode-cluster .study-mode-readout {
   font-size: 13px;
   font-weight: 700;
-  color: var(--spice-text, #fff);
+  color: var(--study-text, var(--spice-text, #fff));
 }
 #study-mode-cluster .study-mode-phase {
   font-size: 10px;
@@ -1464,7 +1884,7 @@
 }
 
 #study-mode-panel {
-  color: var(--spice-text, #fff);
+  color: var(--study-text, var(--spice-text, #fff));
   font-size: 14px;
   line-height: 1.4;
   max-width: 560px;
@@ -1475,7 +1895,7 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--spice-subtext, #b3b3b3);
+  color: var(--study-muted, var(--spice-subtext, #b3b3b3));
 }
 #study-mode-panel p {
   margin: 0 0 8px;
@@ -1486,7 +1906,7 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--spice-subtext, #b3b3b3);
+  color: var(--study-accent, var(--spice-subtext, #b3b3b3));
 }
 #study-mode-panel .study-mode-clock {
   margin: 2px 0 12px;
@@ -1495,6 +1915,8 @@
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
   line-height: 0.95;
+  color: var(--study-text, inherit);
+  transition: color 0.5s ease;
 }
 #study-mode-panel .study-mode-actions,
 #study-mode-panel .study-mode-exports {
@@ -1517,8 +1939,9 @@
   background: rgba(255, 255, 255, 0.14);
 }
 #study-mode-panel .study-mode-primary {
-  background: var(--spice-button, #1ed760);
-  color: var(--spice-button-text, #000);
+  background: var(--study-accent, var(--spice-button, #1ed760));
+  color: var(--study-on-accent, var(--spice-button-text, #000));
+  transition: background-color 0.5s ease, color 0.5s ease;
 }
 #study-mode-panel .study-mode-grid {
   display: grid;
@@ -1555,14 +1978,14 @@
 }
 #study-mode-panel input[type="range"] {
   width: 100%;
-  accent-color: var(--spice-button, #1ed760);
+  accent-color: var(--study-accent, var(--spice-button, #1ed760));
 }
 #study-mode-panel .study-mode-error {
   min-height: 1.2em;
   color: var(--spice-notification-error, #f3727f);
 }
 #study-mode-panel .study-mode-saved {
-  color: var(--spice-button, #1ed760);
+  color: var(--study-accent, var(--spice-button, #1ed760));
 }
 #study-mode-panel .study-mode-chart {
   display: grid;
@@ -1589,7 +2012,8 @@
 #study-mode-panel .study-mode-bar {
   width: 100%;
   border-radius: 6px 6px 0 0;
-  background: var(--spice-button, #1ed760);
+  background: var(--study-accent, var(--spice-button, #1ed760));
+  transition: background-color 0.5s ease;
 }
 #study-mode-panel .study-mode-note {
   color: var(--spice-subtext, #b3b3b3);
@@ -1602,6 +2026,66 @@
   #study-mode-panel .study-mode-clock {
     font-size: 48px;
   }
+}
+
+#study-mode-lyrics {
+  position: absolute;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100vw - 24px);
+  padding: 4px 6px 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--study-accent, #1ed760) 65%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--study-bg, #121212) 78%, transparent);
+  color: var(--study-text, #fff);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(16px);
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+  transition: background-color 0.5s ease, color 0.5s ease, border-color 0.5s ease, top 0.2s ease, right 0.2s ease;
+}
+#study-mode-lyrics[hidden] {
+  display: none;
+}
+#study-mode-lyrics button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+#study-mode-lyrics button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+#study-mode-lyrics button:focus-visible {
+  outline: 2px solid var(--study-accent, #1ed760);
+  outline-offset: 1px;
+}
+#study-mode-lyrics .study-mode-phase {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--study-muted, rgba(255, 255, 255, 0.72));
+}
+#study-mode-lyrics .study-mode-readout {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--study-accent, #fff);
+}
+#study-mode-lyrics svg {
+  display: block;
 }
 `;
   function injectStyles(doc = document) {
@@ -1662,7 +2146,8 @@
       exportJson: () => controller.exportJson(),
       loadPlaylists: fetchUserPlaylists
     });
-    const cluster = mountTimerCluster(document, {
+    const theme = createThemeSync(document);
+    const handlers = {
       onToggle: () => {
         controller.toggle();
         render();
@@ -1679,14 +2164,21 @@
         panel.open();
         render();
       }
-    });
+    };
+    const cluster = mountTimerCluster(document, handlers);
+    const lyrics = mountLyricsOverlay(document, handlers);
     const render = () => {
       const view = controller.view();
       cluster.update(view.timer);
+      lyrics.update(view.timer);
       panel.update(view);
+      theme.sync(controller.getSettings().adaptiveColors);
     };
     try {
-      Spicetify?.Player?.addEventListener("songchange", () => controller.captureBookmark());
+      Spicetify?.Player?.addEventListener("songchange", () => {
+        controller.captureBookmark();
+        theme.sync(controller.getSettings().adaptiveColors);
+      });
     } catch (error) {
       console.error("[study-mode] could not listen for track changes", error);
     }
