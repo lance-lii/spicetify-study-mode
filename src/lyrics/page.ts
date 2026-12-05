@@ -12,6 +12,10 @@ export interface LyricLine {
   startMs: number;
   endMs: number;
   words: LyricWord[];
+  /** Harmony or answer vocal, drawn smaller when the payload includes one. */
+  backgroundWords?: LyricWord[];
+  background?: boolean;
+  opposite?: boolean;
 }
 
 export interface LyricPage {

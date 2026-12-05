@@ -189,10 +189,13 @@ function start(): void {
     }) && settings.widgetExpanded;
     if (settings.showLyrics && (focusOpen || widgetOpen)) lyricLoader.ensure(trackUri);
     let positionMs = 0;
+    let playing = false;
     try {
       positionMs = Spicetify?.Player?.getProgress?.() ?? 0;
+      playing = Spicetify?.Player?.isPlaying?.() === true;
     } catch {
       positionMs = 0;
+      playing = false;
     }
     const lyricFeed = {
       show: settings.showLyrics,
@@ -200,6 +203,7 @@ function start(): void {
       status: lyricLoader.status(),
       page: lyricLoader.page(),
       positionMs,
+      playing,
       reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       trackUri: lyricLoader.uri(),
     };

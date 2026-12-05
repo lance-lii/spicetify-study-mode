@@ -130,6 +130,7 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers, m
         status: lyricFeed?.status ?? "idle",
         page: lyricFeed?.page ?? { sync: "none", lines: [], provider: "" },
         positionMs: lyricFeed?.positionMs ?? 0,
+        playing: lyricFeed?.playing === true,
         reducedMotion: lyricFeed?.reducedMotion === true,
         trackUri: lyricFeed?.trackUri ?? "",
       });
