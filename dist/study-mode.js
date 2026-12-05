@@ -412,6 +412,7 @@
     backgroundIntensity: 70,
     backgroundMotion: "calm",
     backgroundStyle: "glass",
+    showLyrics: false,
     timerPlacement: "floating",
     floatingScope: "lyrics",
     widgetExpanded: false,
@@ -453,6 +454,7 @@
       ),
       backgroundMotion: parseBackgroundMotion(source.backgroundMotion),
       backgroundStyle: parseBackgroundStyle(source.backgroundStyle),
+      showLyrics: readBoolean(source.showLyrics, DEFAULT_SETTINGS.showLyrics),
       timerPlacement: parseTimerPlacement(source.timerPlacement),
       floatingScope: parseFloatingScope(source.floatingScope),
       widgetExpanded: readBoolean(source.widgetExpanded, DEFAULT_SETTINGS.widgetExpanded),
@@ -660,10 +662,10 @@
     const bookmarks = {};
     for (const [uri, value] of Object.entries(parsed)) {
       if (!value || typeof value !== "object") continue;
-      const record = value;
-      if (typeof record.trackUri !== "string" || !record.trackUri) continue;
-      if (typeof record.positionMs !== "number" || !Number.isFinite(record.positionMs)) continue;
-      bookmarks[uri] = { trackUri: record.trackUri, positionMs: Math.max(0, Math.round(record.positionMs)) };
+      const record2 = value;
+      if (typeof record2.trackUri !== "string" || !record2.trackUri) continue;
+      if (typeof record2.positionMs !== "number" || !Number.isFinite(record2.positionMs)) continue;
+      bookmarks[uri] = { trackUri: record2.trackUri, positionMs: Math.max(0, Math.round(record2.positionMs)) };
     }
     return bookmarks;
   }
@@ -990,28 +992,28 @@
         return;
       }
       if (!node || typeof node !== "object") return;
-      const record = node;
-      if (isPlaylist(record)) {
-        const uri = canonicalUri(record.uri);
-        const name = playlistName(record);
+      const record2 = node;
+      if (isPlaylist(record2)) {
+        const uri = canonicalUri(record2.uri);
+        const name = playlistName(record2);
         if (uri && !seen.has(uri)) {
           seen.add(uri);
           playlists.push({ uri, name });
         }
         return;
       }
-      if (Array.isArray(record.items)) {
-        for (const child of record.items) visit(child);
+      if (Array.isArray(record2.items)) {
+        for (const child of record2.items) visit(child);
       }
     };
     visit(root);
     return playlists;
   }
-  function isPlaylist(record) {
-    const type = typeof record.type === "string" ? record.type : "";
+  function isPlaylist(record2) {
+    const type = typeof record2.type === "string" ? record2.type : "";
     if (type === "folder" || type === "playlist-folder") return false;
     if (type === "playlist" || type === "playlist-v2") return true;
-    return typeof record.uri === "string" && record.uri.includes(":playlist:");
+    return typeof record2.uri === "string" && record2.uri.includes(":playlist:");
   }
   function canonicalUri(value) {
     if (typeof value !== "string") return null;
@@ -1019,10 +1021,10 @@
     if (!normalized) return null;
     return normalized;
   }
-  function playlistName(record) {
-    if (typeof record.name === "string" && record.name.trim()) return record.name.trim();
-    if (typeof record.title === "string" && record.title.trim()) return record.title.trim();
-    const metadata = record.metadata;
+  function playlistName(record2) {
+    if (typeof record2.name === "string" && record2.name.trim()) return record2.name.trim();
+    if (typeof record2.title === "string" && record2.title.trim()) return record2.title.trim();
+    const metadata = record2.metadata;
     if (metadata && typeof metadata === "object") {
       const title = metadata.title;
       if (typeof title === "string" && title.trim()) return title.trim();
@@ -1479,6 +1481,41 @@
     };
   }
 
+  // src/lyrics/loader.ts
+  var NONE = { sync: "none", lines: [], provider: "" };
+  function createLyricLoader(load) {
+    let uri = "";
+    let page = NONE;
+    let status = "idle";
+    return {
+      status: () => status,
+      page: () => page,
+      uri: () => uri,
+      ensure(next) {
+        const requested = next.trim();
+        if (!requested) {
+          uri = "";
+          page = NONE;
+          status = "missing";
+          return;
+        }
+        if (requested === uri && (status === "loading" || status === "ready" || status === "missing")) return;
+        uri = requested;
+        page = NONE;
+        status = "loading";
+        void load(requested).then((loaded) => {
+          if (uri !== requested) return;
+          page = loaded;
+          status = loaded.sync === "none" ? "missing" : "ready";
+        }).catch(() => {
+          if (uri !== requested) return;
+          page = NONE;
+          status = "error";
+        });
+      }
+    };
+  }
+
   // src/lyrics/detect.ts
   function chooseLyricsSurface(signals) {
     if (signals.spicyPage && signals.spicyFullscreen && signals.documentFullscreen) return "spicy-fullscreen";
@@ -1529,6 +1566,114 @@
     const rect = element.getBoundingClientRect();
     if (rect.width < MIN_EDGE || rect.height < MIN_EDGE) return null;
     return element;
+  }
+
+  // src/lyrics/page.ts
+  var EMPTY2 = { sync: "none", lines: [], provider: "" };
+  var NOTE = /^[\s♪♫♩♬🎵🎶•.·♪]+$/u;
+  function spotifyTrackId(uri) {
+    const match = /^spotify:track:([A-Za-z0-9]+)$/.exec(uri.trim());
+    return match?.[1] ?? null;
+  }
+  function parseSpotifyLyrics(payload) {
+    const root = record(payload);
+    const lyrics = record(root?.lyrics) ?? root;
+    if (!lyrics) return EMPTY2;
+    const rawLines = Array.isArray(lyrics.lines) ? lyrics.lines : [];
+    const provider = text(lyrics.providerDisplayName) || text(lyrics.provider);
+    const parsed = rawLines.map((line, index) => parseLine(line, rawLines[index + 1])).filter((line) => line.text.length > 0);
+    if (parsed.length === 0 || parsed.every((line) => NOTE.test(line.text))) {
+      return parsed.length === 0 && !lyrics.syncType ? EMPTY2 : { sync: "instrumental", lines: [], provider };
+    }
+    const syncType = text(lyrics.syncType);
+    const wordTimed = parsed.some((line) => line.words.length > 0);
+    let sync = "line";
+    if (syncType === "UNSYNCED") sync = "static";
+    else if (wordTimed && (syncType === "SYLLABLE_SYNCED" || syncType === "LINE_SYNCED" || syncType === "")) sync = "word";
+    else if (syncType !== "LINE_SYNCED" && syncType !== "SYLLABLE_SYNCED" && parsed.every((line) => line.startMs === 0)) sync = "static";
+    if (sync === "static") {
+      return { sync, lines: parsed.map((line) => ({ ...line, startMs: 0, endMs: 0, words: [] })), provider };
+    }
+    return { sync, lines: parsed, provider };
+  }
+  function highlightIndex(page, positionMs) {
+    if (page.sync !== "line" && page.sync !== "word") return -1;
+    return activeLineIndex(page.lines, positionMs);
+  }
+  function activeLineIndex(lines, positionMs) {
+    if (!Number.isFinite(positionMs)) return -1;
+    let active = -1;
+    for (const line of lines) {
+      if (line.startMs <= positionMs) active += 1;
+      else break;
+    }
+    return active;
+  }
+  function activeWordIndex(words, positionMs) {
+    return activeLineIndex(words, positionMs);
+  }
+  function lineSeekMs(line) {
+    if (!Number.isFinite(line.startMs)) return 0;
+    return Math.max(0, Math.round(line.startMs));
+  }
+  function parseLine(value, next) {
+    const line = record(value);
+    const following = record(next);
+    const wordsText = text(line?.words);
+    const startMs = millis(line?.startTimeMs);
+    const statedEnd = millis(line?.endTimeMs);
+    const nextStart = millis(following?.startTimeMs);
+    const endMs = statedEnd > startMs ? statedEnd : nextStart > startMs ? nextStart : startMs;
+    const syllables = Array.isArray(line?.syllables) ? line.syllables : [];
+    return { text: wordsText.trim(), startMs, endMs, words: splitSyllables(wordsText, syllables, endMs) };
+  }
+  function splitSyllables(words, syllables, lineEndMs) {
+    let cursor = 0;
+    const pieces = [];
+    for (const syllable of syllables) {
+      const item = record(syllable);
+      if (!item) continue;
+      const count = Math.max(0, Math.round(millis(item.numChars ?? item.charsCount)));
+      const startMs = millis(item.startTimeMs);
+      const endMs = millis(item.endTimeMs);
+      if (count === 0 || !Number.isFinite(startMs)) continue;
+      const text2 = words.slice(cursor, cursor + count);
+      cursor += count;
+      if (!text2) continue;
+      pieces.push({ text: text2, startMs, endMs: endMs > startMs ? endMs : lineEndMs });
+    }
+    return pieces;
+  }
+  function record(value) {
+    return value && typeof value === "object" ? value : null;
+  }
+  function text(value) {
+    return typeof value === "string" ? value : "";
+  }
+  function millis(value) {
+    const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  // src/platform/lyrics.ts
+  var MISSING = { sync: "none", lines: [], provider: "" };
+  async function fetchSpotifyLyrics(uri) {
+    const id = spotifyTrackId(uri);
+    const cosmos = Spicetify?.CosmosAsync;
+    if (!id || !cosmos?.get) return MISSING;
+    const urls = [
+      `https://spclient.wg.spotify.com/color-lyrics/v2/track/${id}?format=json&vocalRemoval=false&market=from_token`,
+      `wg://lyrics/v1/track/${id}`
+    ];
+    for (const url of urls) {
+      try {
+        const payload = await cosmos.get(url);
+        const page = parseSpotifyLyrics(payload);
+        if (page.sync !== "none") return page;
+      } catch {
+      }
+    }
+    return MISSING;
   }
 
   // src/ui/dynamic-bg.ts
@@ -1645,6 +1790,109 @@
     if (current) current.style.opacity = String(look.artOpacity);
   }
 
+  // src/ui/lyric-panel.ts
+  function mountLyricPanel(doc, onSeek) {
+    const root = doc.createElement("section");
+    root.className = "study-mode-lyrics-panel";
+    root.hidden = true;
+    root.setAttribute("aria-label", "Lyrics");
+    const note = doc.createElement("p");
+    note.className = "study-mode-lyrics-note";
+    const scroller = doc.createElement("div");
+    scroller.className = "study-mode-lyric-scroll";
+    const credit = doc.createElement("p");
+    credit.className = "study-mode-lyrics-credit";
+    root.append(note, scroller, credit);
+    let signature = "";
+    let lastActive = -2;
+    const rebuild = (state) => {
+      scroller.replaceChildren();
+      lastActive = -2;
+      const seekable = state.page.sync === "line" || state.page.sync === "word";
+      state.page.lines.forEach((line, index) => {
+        const row = doc.createElement(seekable ? "button" : "p");
+        row.className = "study-mode-lyric-line";
+        row.dataset.index = String(index);
+        if (row instanceof HTMLButtonElement) {
+          row.type = "button";
+          row.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onSeek(lineSeekMs(line));
+          });
+        }
+        if (line.words.length > 0) {
+          for (const word of line.words) {
+            const piece = doc.createElement("span");
+            piece.className = "study-mode-lyric-word";
+            piece.textContent = word.text;
+            row.append(piece);
+          }
+        } else {
+          row.textContent = line.text;
+        }
+        scroller.append(row);
+      });
+    };
+    const paintActive = (state) => {
+      const active = highlightIndex(state.page, state.positionMs);
+      const rows = scroller.children;
+      for (let index = 0; index < rows.length; index += 1) {
+        const row = rows[index];
+        if (!(row instanceof HTMLElement)) continue;
+        row.classList.toggle("is-active", index === active);
+        row.classList.toggle("is-sung", active >= 0 && index < active);
+        if (row instanceof HTMLButtonElement) {
+          if (index === active) row.setAttribute("aria-current", "true");
+          else row.removeAttribute("aria-current");
+        }
+        const line = state.page.lines[index];
+        const wordActive = line && index === active ? activeWordIndex(line.words, state.positionMs) : -1;
+        const pieces = row.querySelectorAll(".study-mode-lyric-word");
+        pieces.forEach((piece, wordIndex) => {
+          piece.classList.toggle("is-active", wordIndex === wordActive);
+          piece.classList.toggle("is-sung", wordActive >= 0 && wordIndex < wordActive);
+        });
+      }
+      if (active !== lastActive && active >= 0) {
+        const row = rows[active];
+        if (row instanceof HTMLElement) {
+          const top = row.offsetTop - scroller.clientHeight / 2 + row.clientHeight / 2;
+          scroller.scrollTo({ top: Math.max(0, top), behavior: state.reducedMotion ? "auto" : "smooth" });
+        }
+        lastActive = active;
+      }
+    };
+    return {
+      element: root,
+      update(state) {
+        root.hidden = !state.visible;
+        if (!state.visible) return;
+        const nextSignature = `${state.trackUri}|${state.status}|${state.page.sync}|${state.page.lines.length}|${state.page.lines[0]?.startMs ?? ""}|${state.page.provider}`;
+        note.textContent = statusCopy(state);
+        note.hidden = note.textContent.length === 0;
+        credit.textContent = state.page.provider;
+        credit.hidden = state.page.provider.length === 0 || state.status !== "ready";
+        if (nextSignature !== signature) {
+          signature = nextSignature;
+          rebuild(state);
+        }
+        paintActive(state);
+      },
+      destroy() {
+        root.remove();
+      }
+    };
+  }
+  function statusCopy(state) {
+    if (state.status === "loading") return "Loading lyrics\u2026";
+    if (state.status === "error") return "Couldn't load lyrics for this song.";
+    if (state.status === "missing" || state.page.sync === "none") return "No lyrics for this song.";
+    if (state.page.sync === "instrumental") return "Instrumental";
+    if (state.page.sync === "static") return "These lyrics aren't synced to the music.";
+    return "";
+  }
+
   // src/ui/icons.ts
   var svg = (body) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">${body}</svg>`;
   var ICONS = {
@@ -1677,6 +1925,9 @@
     ),
     volumeMuted: svg(
       `<path d="M3 6.2h2.2L8.2 3.6v8.8L5.2 9.8H3zM10.2 6.4l3.2 3.2M13.4 6.4l-3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>`
+    ),
+    lyrics: svg(
+      `<path d="M3 3.2h10v9.6H3z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 6h6M5 8.2h6M5 10.4h3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>`
     ),
     collapse: svg(
       `<path d="M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4" fill="none" stroke="currentColor" stroke-width="1.6"/>`
@@ -1949,14 +2200,17 @@
     recording.hidden = true;
     recording.textContent = "REC";
     toggle.append(toggleIcon, recording);
+    const lyricsButton = iconButton2(doc, "Show lyrics", ICONS.lyrics, handlers.onLyrics);
     actions.append(
       toggle,
       iconButton2(doc, "Skip to the next block", ICONS.skip, handlers.onSkip),
       iconButton2(doc, "Reset the timer", ICONS.reset, handlers.onReset),
+      lyricsButton,
       iconButton2(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen),
       iconButton2(doc, "Open focus timer", ICONS.expand, handlers.onFocus)
     );
     const player = mountNowPlaying(doc, music);
+    const lyrics = mountLyricPanel(doc, (positionMs) => music.seek(positionMs));
     const quick = doc.createElement("div");
     quick.className = "study-mode-quick";
     quick.setAttribute("role", "group");
@@ -1981,7 +2235,7 @@
     resize.setAttribute("aria-valuemin", String(TIMER_SCALE_MIN));
     resize.setAttribute("aria-valuemax", String(TIMER_SCALE_MAX));
     resize.setAttribute("aria-valuenow", "1");
-    card.append(handle, clock, meter, actions, player.element, quick, resize);
+    card.append(handle, clock, meter, actions, player.element, lyrics.element, quick, resize);
     widget.append(chip, card);
     doc.body.append(widget);
     let expanded = false;
@@ -2105,6 +2359,20 @@
         const glass = (frame.background?.style ?? "glass") === "glass";
         widget.classList.toggle("is-glass", glass && frame.expanded);
         player.update(show && frame.expanded);
+        const lyricFeed = frame.lyrics;
+        const lyricsOn = show && frame.expanded && lyricFeed?.show === true;
+        widget.classList.toggle("is-lyrics", lyricsOn);
+        lyricsButton.setAttribute("aria-pressed", lyricFeed?.show === true ? "true" : "false");
+        lyricsButton.setAttribute("aria-label", lyricFeed?.show === true ? "Hide lyrics" : "Show lyrics");
+        lyrics.update({
+          show: lyricFeed?.show === true,
+          visible: lyricsOn,
+          status: lyricFeed?.status ?? "idle",
+          page: lyricFeed?.page ?? { sync: "none", lines: [], provider: "" },
+          positionMs: lyricFeed?.positionMs ?? 0,
+          reducedMotion: lyricFeed?.reducedMotion === true,
+          trackUri: lyricFeed?.trackUri ?? ""
+        });
         widget.hidden = !show;
         widget.dataset.expanded = frame.expanded ? "true" : "false";
         widget.setAttribute("aria-expanded", frame.expanded ? "true" : "false");
@@ -2164,6 +2432,7 @@
       destroy() {
         doc.defaultView?.removeEventListener("resize", onResizeWindow);
         player.destroy();
+        lyrics.destroy();
         background.destroy();
         widget.remove();
       }
@@ -2236,13 +2505,13 @@
     const chosen = spicy ?? lyrics ?? artwork;
     if (!chosen) return null;
     const background = tuneBackground(chosen.background);
-    const text = bestText(background);
-    const accent = tuneAccent(chosen.accent ?? text, background, text);
+    const text2 = bestText(background);
+    const accent = tuneAccent(chosen.accent ?? text2, background, text2);
     return {
       background: toHex(background),
       accent: toHex(accent),
-      text: toHex(text),
-      muted: toHex(mix(text, background, 0.45)),
+      text: toHex(text2),
+      muted: toHex(mix(text2, background, 0.45)),
       onAccent: toHex(bestText(accent)),
       source: chosen.source
     };
@@ -2281,13 +2550,13 @@
     }
     return current;
   }
-  function tuneAccent(accent, background, text) {
+  function tuneAccent(accent, background, text2) {
     let current = accent;
     for (let step = 0; step < 6; step += 1) {
       if (contrastRatio(current, background) >= ACCENT_CONTRAST) return current;
-      current = mix(current, text, 0.4);
+      current = mix(current, text2, 0.4);
     }
-    return contrastRatio(current, background) >= ACCENT_CONTRAST ? current : text;
+    return contrastRatio(current, background) >= ACCENT_CONTRAST ? current : text2;
   }
   function bestText(background) {
     return contrastRatio(WHITE, background) >= contrastRatio(BLACK, background) ? WHITE : BLACK;
@@ -2459,10 +2728,10 @@
   function colorToCss(value) {
     if (typeof value === "string" && parseColor(value)) return value;
     if (!value || typeof value !== "object") return null;
-    const record = value;
-    if (typeof record.hex === "string" && parseColor(record.hex)) return record.hex;
-    if (typeof record.red === "number" && typeof record.green === "number" && typeof record.blue === "number") {
-      return `rgb(${record.red}, ${record.green}, ${record.blue})`;
+    const record2 = value;
+    if (typeof record2.hex === "string" && parseColor(record2.hex)) return record2.hex;
+    if (typeof record2.red === "number" && typeof record2.green === "number" && typeof record2.blue === "number") {
+      return `rgb(${record2.red}, ${record2.green}, ${record2.blue})`;
     }
     return null;
   }
@@ -3202,18 +3471,24 @@
     const toggle = actionButton(doc, handlers.onToggle, "Start");
     const skip2 = actionButton(doc, handlers.onSkip, "Skip");
     const reset2 = actionButton(doc, handlers.onReset, "Reset");
+    const lyricsButton = actionButton(doc, handlers.onLyrics, "Lyrics");
+    lyricsButton.setAttribute("aria-pressed", "false");
     const fullscreen = actionButton(doc, () => void toggleDocumentFullscreen(screen), "Full screen");
     fullscreen.setAttribute("aria-label", "Toggle document full screen");
     const exit = actionButton(doc, () => close(), "Exit");
     exit.setAttribute("aria-label", "Exit focus timer");
-    actions.append(toggle, skip2, reset2, fullscreen, exit);
+    actions.append(toggle, skip2, reset2, lyricsButton, fullscreen, exit);
     const card = doc.createElement("div");
     card.className = "study-mode-timer-card";
     card.append(recording, phase, clock, actions);
     const player = mountNowPlaying(doc, music);
+    const lyrics = mountLyricPanel(doc, (positionMs) => music.seek(positionMs));
+    const main = doc.createElement("div");
+    main.className = "study-mode-focus-main";
+    main.append(card, player.element);
     const stage = doc.createElement("div");
     stage.className = "study-mode-stage";
-    stage.append(card, player.element);
+    stage.append(main, lyrics.element);
     screen.append(stage);
     doc.body.append(screen);
     const background = mountDynamicBackground(screen);
@@ -3266,6 +3541,19 @@
         const glass = (flags?.background?.style ?? "glass") === "glass";
         screen.classList.toggle("is-glass", glass);
         player.update(open);
+        const lyricFeed = flags?.lyrics;
+        const lyricsOn = open && lyricFeed?.show === true;
+        screen.classList.toggle("is-lyrics", lyricsOn);
+        lyricsButton.setAttribute("aria-pressed", lyricFeed?.show === true ? "true" : "false");
+        lyrics.update({
+          show: lyricFeed?.show === true,
+          visible: lyricsOn,
+          status: lyricFeed?.status ?? "idle",
+          page: lyricFeed?.page ?? { sync: "none", lines: [], provider: "" },
+          positionMs: lyricFeed?.positionMs ?? 0,
+          reducedMotion: lyricFeed?.reducedMotion === true,
+          trackUri: lyricFeed?.trackUri ?? ""
+        });
         const isRecording = flags?.recording === true;
         recording.hidden = !isRecording;
         screen.classList.toggle("is-recording", isRecording);
@@ -3286,6 +3574,7 @@
       isOpen: () => open,
       destroy() {
         player.destroy();
+        lyrics.destroy();
         background.destroy();
         doc.removeEventListener("keydown", onKey);
         doc.removeEventListener("fullscreenchange", onFullscreenChange);
@@ -3411,6 +3700,7 @@
     <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
     <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
     <label class="study-mode-check"><input data-field="dynamicBackground" type="checkbox"> Song-reactive background</label>
+    <label class="study-mode-check"><input data-field="showLyrics" type="checkbox"> Show lyrics on the focus screen and widget</label>
     <label>Background strength <span data-live="bg-strength"></span>
       <input data-field="backgroundIntensity" type="range" min="20" max="100" step="5" aria-label="Background strength">
     </label>
@@ -3535,6 +3825,7 @@
     form.querySelector("[data-field='dynamicBackground']")?.addEventListener("change", () => deps.save(collectPartial(root)));
     form.querySelector("[data-field='backgroundMotion']")?.addEventListener("change", () => deps.save(collectPartial(root)));
     form.querySelector("[data-field='backgroundStyle']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+    form.querySelector("[data-field='showLyrics']")?.addEventListener("change", () => deps.save(collectPartial(root)));
     form.querySelector("[data-field='backgroundIntensity']")?.addEventListener("change", () => deps.save(collectPartial(root)));
     form.querySelector("[data-field='timerPlacement']")?.addEventListener("change", () => deps.save(collectPartial(root)));
     form.querySelector("[data-field='floatingScope']")?.addEventListener("change", () => deps.save(collectPartial(root)));
@@ -3601,6 +3892,10 @@
       motion.value = view.settings.backgroundMotion;
     }
     setText(root, "bg-strength", `${view.settings.backgroundIntensity}%`);
+    const lyricsToggle = field(root, "showLyrics");
+    if (lyricsToggle instanceof HTMLInputElement && document.activeElement !== lyricsToggle) {
+      lyricsToggle.checked = view.settings.showLyrics;
+    }
     setText(root, "phase", view.timer.phaseLabel);
     setText(root, "clock", view.timer.timeLabel);
     setText(root, "today", view.todayLabel);
@@ -3664,6 +3959,7 @@
     setChecked(root, "chime", settings.chime);
     setChecked(root, "adaptiveColors", settings.adaptiveColors);
     setChecked(root, "dynamicBackground", settings.dynamicBackground);
+    setChecked(root, "showLyrics", settings.showLyrics);
     setValue(root, "backgroundIntensity", String(settings.backgroundIntensity));
     setValue(root, "backgroundMotion", settings.backgroundMotion);
     setValue(root, "backgroundStyle", settings.backgroundStyle);
@@ -3733,6 +4029,7 @@
         chime: readChecked(root, "chime"),
         adaptiveColors: readChecked(root, "adaptiveColors"),
         dynamicBackground: readChecked(root, "dynamicBackground"),
+        showLyrics: readChecked(root, "showLyrics"),
         backgroundIntensity: readNumber2(root, "backgroundIntensity"),
         backgroundMotion: parseBackgroundMotion(readValue(root, "backgroundMotion")),
         backgroundStyle: parseBackgroundStyle(readValue(root, "backgroundStyle")),
@@ -3772,9 +4069,9 @@
   function field(root, name) {
     return root.querySelector(`[data-field='${name}']`);
   }
-  function setText(root, name, text) {
+  function setText(root, name, text2) {
     const node = root.querySelector(`[data-live='${name}']`);
-    if (node) node.textContent = text;
+    if (node) node.textContent = text2;
   }
   function setValue(root, name, value) {
     const input = field(root, name);
@@ -4544,9 +4841,116 @@ html[data-study-theme] #study-mode-cluster {
   width: 36px;
   height: 36px;
 }
+#study-mode-focus.is-lyrics .study-mode-stage {
+  width: min(1100px, calc(100% - 28px));
+  display: grid;
+  grid-template-columns: minmax(260px, 400px) minmax(0, 1fr);
+  align-items: center;
+  gap: 22px;
+}
+#study-mode-focus.is-lyrics .study-mode-clock {
+  font-size: clamp(2.4rem, 6vw, 4.2rem);
+}
+#study-mode-focus .study-mode-focus-main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.study-mode-lyrics-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: min(72vh, 760px);
+}
+.study-mode-lyrics-panel[hidden] {
+  display: none;
+}
+.study-mode-lyric-scroll {
+  overflow: auto;
+  max-height: min(68vh, 720px);
+}
+.study-mode-lyric-line {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0.12em 0;
+  border: 0;
+  background: transparent;
+  color: var(--study-text, #fff);
+  font: inherit;
+  font-size: clamp(1.45rem, 3vw, 2.55rem);
+  font-weight: 800;
+  line-height: 1.16;
+  letter-spacing: -0.03em;
+  text-align: left;
+  opacity: 0.34;
+}
+.study-mode-lyric-line.is-sung {
+  opacity: 0.52;
+}
+.study-mode-lyric-line.is-active {
+  opacity: 1;
+  font-size: clamp(1.7rem, 3.5vw, 3rem);
+}
+.study-mode-lyric-word {
+  opacity: 0.38;
+}
+.study-mode-lyric-line.is-active .study-mode-lyric-word.is-sung,
+.study-mode-lyric-line.is-active .study-mode-lyric-word.is-active {
+  opacity: 1;
+}
+.study-mode-lyric-word.is-active {
+  text-shadow: 0 0 16px color-mix(in srgb, var(--study-text, #fff) 55%, transparent);
+}
+.study-mode-lyrics-note,
+.study-mode-lyrics-credit {
+  margin: 8px 0 0;
+  color: var(--study-muted, rgba(255, 255, 255, 0.75));
+  font-size: 13px;
+}
+.study-mode-lyrics-note[hidden],
+.study-mode-lyrics-credit[hidden] {
+  display: none;
+}
+#study-mode-widget .study-mode-lyrics-panel,
+#study-mode-widget .study-mode-lyric-scroll {
+  max-height: 200px;
+}
+#study-mode-widget .study-mode-lyric-line,
+#study-mode-widget .study-mode-lyric-line.is-active {
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  justify-content: flex-start;
+  border-radius: 0;
+  background: transparent;
+  font-size: calc(18px * var(--study-timer-scale, 1));
+  font-weight: 800;
+}
+#study-mode-widget .study-mode-lyric-line.is-active {
+  font-size: calc(22px * var(--study-timer-scale, 1));
+}
+#study-mode-widget .study-mode-lyric-line:hover {
+  background: transparent;
+}
+#study-mode-widget.is-lyrics .study-mode-clock {
+  font-size: calc(28px * var(--study-timer-scale, 1));
+}
+@media (max-width: 760px) {
+  #study-mode-focus.is-lyrics .study-mode-stage {
+    grid-template-columns: 1fr;
+  }
+  .study-mode-lyric-scroll {
+    max-height: 40vh;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .study-mode-bg.is-moving .study-mode-bg-blob,
   .study-mode-bg-art,
+  .study-mode-lyric-line,
+  .study-mode-lyric-word,
   #study-mode-widget {
     animation: none;
     transition: none;
@@ -4596,6 +5000,7 @@ html[data-study-theme] #study-mode-cluster {
       render();
     };
     const music = createMusicPort();
+    const lyricLoader = createLyricLoader(fetchSpotifyLyrics);
     const focus = mountFocusScreen(document, {
       onToggle: () => {
         controller.toggle();
@@ -4609,6 +5014,10 @@ html[data-study-theme] #study-mode-cluster {
       onReset: () => {
         controller.reset();
         endTimelapse();
+        render();
+      },
+      onLyrics: () => {
+        controller.updateSettings({ showLyrics: !controller.getSettings().showLyrics });
         render();
       }
     }, music);
@@ -4679,7 +5088,11 @@ html[data-study-theme] #study-mode-cluster {
         controller.updateSettings({ widgetX: anchor.x, widgetY: anchor.y });
         render();
       },
-      onSize: (mode) => applySize(mode, PRESET_SCALE[mode])
+      onSize: (mode) => applySize(mode, PRESET_SCALE[mode]),
+      onLyrics: () => {
+        controller.updateSettings({ showLyrics: !controller.getSettings().showLyrics });
+        render();
+      }
     };
     const cluster = mountTimerCluster(document, handlers);
     const widget = mountStudyWidget(document, handlers, music);
@@ -4707,6 +5120,30 @@ html[data-study-theme] #study-mode-cluster {
       };
       cluster.update(view.timer, sizing);
       const state = controller.getState();
+      const trackUri = Spicetify?.Player?.data?.item?.uri ?? "";
+      const widgetOpen = shouldShowWidget({
+        lyricsVisible,
+        focusOpen,
+        placement: settings.timerPlacement,
+        scope: settings.floatingScope
+      }) && settings.widgetExpanded;
+      if (settings.showLyrics && (focusOpen || widgetOpen)) lyricLoader.ensure(trackUri);
+      let positionMs = 0;
+      try {
+        positionMs = Spicetify?.Player?.getProgress?.() ?? 0;
+      } catch {
+        positionMs = 0;
+      }
+      const lyricFeed = {
+        show: settings.showLyrics,
+        visible: settings.showLyrics,
+        status: lyricLoader.status(),
+        page: lyricLoader.page(),
+        positionMs,
+        reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+        trackUri: lyricLoader.uri()
+      };
+      focus.update(view.timer, { recording, background, lyrics: lyricFeed });
       widget.update({
         view: view.timer,
         lyricsVisible,
@@ -4719,9 +5156,9 @@ html[data-study-theme] #study-mode-cluster {
         scale: settings.timerScale,
         progress: blockProgress(remainingMs(state, Date.now()), state.durationMs),
         recording,
-        background
+        background,
+        lyrics: lyricFeed
       });
-      focus.update(view.timer, { recording, background });
       panel.update(view);
       theme.sync(settings.adaptiveColors);
     };

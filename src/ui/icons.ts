@@ -32,6 +32,9 @@ export const ICONS = {
   volumeMuted: svg(
     `<path d="M3 6.2h2.2L8.2 3.6v8.8L5.2 9.8H3zM10.2 6.4l3.2 3.2M13.4 6.4l-3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>`,
   ),
+  lyrics: svg(
+    `<path d="M3 3.2h10v9.6H3z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 6h6M5 8.2h6M5 10.4h3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>`,
+  ),
   collapse: svg(
     `<path d="M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4" fill="none" stroke="currentColor" stroke-width="1.6"/>`,
   ),

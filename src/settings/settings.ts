@@ -42,6 +42,8 @@ export interface Settings {
   backgroundMotion: BackgroundMotion;
   /** Glass shows the cover. Blur is the heavier wash. */
   backgroundStyle: BackgroundStyle;
+  /** Synced lyrics on the focus screen and the expanded widget. */
+  showLyrics: boolean;
   /** Player bar cluster, or the draggable widget that replaces the lyrics pill. */
   timerPlacement: TimerPlacement;
   /** Where the floating widget is shown. Ignored when placement is the player bar. */
@@ -79,6 +81,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backgroundIntensity: 70,
   backgroundMotion: "calm",
   backgroundStyle: "glass",
+  showLyrics: false,
   timerPlacement: "floating",
   floatingScope: "lyrics",
   widgetExpanded: false,
@@ -125,6 +128,7 @@ export function sanitizeSettings(input: unknown): Settings {
     ),
     backgroundMotion: parseBackgroundMotion(source.backgroundMotion),
     backgroundStyle: parseBackgroundStyle(source.backgroundStyle),
+    showLyrics: readBoolean(source.showLyrics, DEFAULT_SETTINGS.showLyrics),
     timerPlacement: parseTimerPlacement(source.timerPlacement),
     floatingScope: parseFloatingScope(source.floatingScope),
     widgetExpanded: readBoolean(source.widgetExpanded, DEFAULT_SETTINGS.widgetExpanded),

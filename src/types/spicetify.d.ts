@@ -112,6 +112,9 @@ interface SpicetifyGlobal {
   extractColorPreset?: (image: string | string[]) => Promise<
     { colorRaw?: SpicetifyExtractedColor | string; colorLight?: SpicetifyExtractedColor | string; colorDark?: SpicetifyExtractedColor | string; isFallback?: boolean }[]
   >;
+  CosmosAsync?: {
+    get: (url: string) => Promise<unknown>;
+  };
   showNotification?: (message: string, isError?: boolean, msTimeout?: number) => void;
   SVGIcons?: Record<string, string>;
   Tippy?: (element: Element, props: { content: string }) => { setContent: (content: string) => void };

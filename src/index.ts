@@ -4,11 +4,14 @@ import { createMusicPort } from "./platform/music.js";
 import { createSpotifyPlayback } from "./platform/playback.js";
 import { createNotifier } from "./platform/notify.js";
 import { createSpicetifyStore } from "./platform/store.js";
+import { createLyricLoader } from "./lyrics/loader.js";
 import { findLyricsHost } from "./lyrics/host.js";
+import { fetchSpotifyLyrics } from "./platform/lyrics.js";
 import { PRESET_SCALE } from "./layout/size.js";
 import { remainingMs } from "./timer/machine.js";
 import { readBackgroundFrame } from "./ui/dynamic-bg.js";
 import { mountStudyWidget } from "./ui/widget.js";
+import { shouldShowWidget } from "./ui/placement.js";
 import { blockProgress } from "./ui/widget-geom.js";
 import { createThemeSync } from "./platform/theme.js";
 import { createTimelapse } from "./platform/timelapse.js";
@@ -55,6 +58,7 @@ function start(): void {
     render();
   };
   const music = createMusicPort();
+  const lyricLoader = createLyricLoader(fetchSpotifyLyrics);
   const focus = mountFocusScreen(document, {
     onToggle: () => {
       controller.toggle();
@@ -68,6 +72,10 @@ function start(): void {
     onReset: () => {
       controller.reset();
       endTimelapse();
+      render();
+    },
+    onLyrics: () => {
+      controller.updateSettings({ showLyrics: !controller.getSettings().showLyrics });
       render();
     },
   }, music);
@@ -140,6 +148,10 @@ function start(): void {
       render();
     },
     onSize: (mode: "compact" | "normal" | "large") => applySize(mode, PRESET_SCALE[mode]),
+    onLyrics: () => {
+      controller.updateSettings({ showLyrics: !controller.getSettings().showLyrics });
+      render();
+    },
   };
   const cluster = mountTimerCluster(document, handlers);
   const widget = mountStudyWidget(document, handlers, music);
@@ -168,6 +180,30 @@ function start(): void {
     };
     cluster.update(view.timer, sizing);
     const state = controller.getState();
+    const trackUri = Spicetify?.Player?.data?.item?.uri ?? "";
+    const widgetOpen = shouldShowWidget({
+      lyricsVisible,
+      focusOpen,
+      placement: settings.timerPlacement,
+      scope: settings.floatingScope,
+    }) && settings.widgetExpanded;
+    if (settings.showLyrics && (focusOpen || widgetOpen)) lyricLoader.ensure(trackUri);
+    let positionMs = 0;
+    try {
+      positionMs = Spicetify?.Player?.getProgress?.() ?? 0;
+    } catch {
+      positionMs = 0;
+    }
+    const lyricFeed = {
+      show: settings.showLyrics,
+      visible: settings.showLyrics,
+      status: lyricLoader.status(),
+      page: lyricLoader.page(),
+      positionMs,
+      reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      trackUri: lyricLoader.uri(),
+    };
+    focus.update(view.timer, { recording, background, lyrics: lyricFeed });
     widget.update({
       view: view.timer,
       lyricsVisible,
@@ -181,8 +217,8 @@ function start(): void {
       progress: blockProgress(remainingMs(state, Date.now()), state.durationMs),
       recording,
       background,
+      lyrics: lyricFeed,
     });
-    focus.update(view.timer, { recording, background });
     panel.update(view);
     theme.sync(settings.adaptiveColors);
   };

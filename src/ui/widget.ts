@@ -2,6 +2,7 @@ import { clampTimerScale, resolveTimerScale, scaleFromDrag, TIMER_SCALE_MAX, TIM
 import type { MusicPort } from "../platform/music.js";
 import type { TimerView } from "../timer/view.js";
 import { mountDynamicBackground, type BackgroundFrame } from "./dynamic-bg.js";
+import { mountLyricPanel, type LyricFeed } from "./lyric-panel.js";
 import { mountNowPlaying } from "./now-playing.js";
 import { ICONS } from "./icons.js";
 import { shouldShowWidget, type FloatingScope, type TimerPlacement } from "./placement.js";
@@ -31,6 +32,7 @@ export interface WidgetHandlers {
   onExpanded: (expanded: boolean) => void;
   onMove: (anchor: WidgetAnchor) => void;
   onSize: (mode: "compact" | "normal" | "large") => void;
+  onLyrics: () => void;
 }
 
 export interface WidgetUpdate {
@@ -46,6 +48,7 @@ export interface WidgetUpdate {
   progress: number;
   recording: boolean;
   background?: BackgroundFrame;
+  lyrics?: LyricFeed;
 }
 
 export interface StudyWidget {
@@ -118,15 +121,18 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
   recording.hidden = true;
   recording.textContent = "REC";
   toggle.append(toggleIcon, recording);
+  const lyricsButton = iconButton(doc, "Show lyrics", ICONS.lyrics, handlers.onLyrics);
   actions.append(
     toggle,
     iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip),
     iconButton(doc, "Reset the timer", ICONS.reset, handlers.onReset),
+    lyricsButton,
     iconButton(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen),
     iconButton(doc, "Open focus timer", ICONS.expand, handlers.onFocus),
   );
 
   const player = mountNowPlaying(doc, music);
+  const lyrics = mountLyricPanel(doc, (positionMs) => music.seek(positionMs));
   const quick = doc.createElement("div");
   quick.className = "study-mode-quick";
   quick.setAttribute("role", "group");
@@ -153,7 +159,7 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
   resize.setAttribute("aria-valuemax", String(TIMER_SCALE_MAX));
   resize.setAttribute("aria-valuenow", "1");
 
-  card.append(handle, clock, meter, actions, player.element, quick, resize);
+  card.append(handle, clock, meter, actions, player.element, lyrics.element, quick, resize);
   widget.append(chip, card);
   doc.body.append(widget);
 
@@ -288,6 +294,20 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
       const glass = (frame.background?.style ?? "glass") === "glass";
       widget.classList.toggle("is-glass", glass && frame.expanded);
       player.update(show && frame.expanded);
+      const lyricFeed = frame.lyrics;
+      const lyricsOn = show && frame.expanded && lyricFeed?.show === true;
+      widget.classList.toggle("is-lyrics", lyricsOn);
+      lyricsButton.setAttribute("aria-pressed", lyricFeed?.show === true ? "true" : "false");
+      lyricsButton.setAttribute("aria-label", lyricFeed?.show === true ? "Hide lyrics" : "Show lyrics");
+      lyrics.update({
+        show: lyricFeed?.show === true,
+        visible: lyricsOn,
+        status: lyricFeed?.status ?? "idle",
+        page: lyricFeed?.page ?? { sync: "none", lines: [], provider: "" },
+        positionMs: lyricFeed?.positionMs ?? 0,
+        reducedMotion: lyricFeed?.reducedMotion === true,
+        trackUri: lyricFeed?.trackUri ?? "",
+      });
       widget.hidden = !show;
       widget.dataset.expanded = frame.expanded ? "true" : "false";
       widget.setAttribute("aria-expanded", frame.expanded ? "true" : "false");
@@ -347,6 +367,7 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
     destroy() {
       doc.defaultView?.removeEventListener("resize", onResizeWindow);
       player.destroy();
+      lyrics.destroy();
       background.destroy();
       widget.remove();
     },

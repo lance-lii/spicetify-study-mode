@@ -21,6 +21,7 @@ Study Mode is a [Spicetify](https://spicetify.app) extension for Spicetify CLI 2
 - Colors follow the song. Spicy Lyrics' cover-color layer is used when it is on screen; otherwise the palette comes from the album art. Text stays light or dark so it stays readable. Turn this off to keep the static theme.
 - A song background on the focus screen, the settings panel, and the expanded widget. **Glass** (the default) keeps the album cover recognizable, with a light frost and translucent panels. **Blur** is the heavier wash. It crossfades when the song changes, drifts while music is playing, and holds still when playback is paused. Turn it off, or pick Still / Calm / Flow, in settings. Reduced-motion stops the drift.
 - The focus screen and the expanded widget include playback controls, separate from the study timer: title, artist, cover, previous, play or pause, next, a seek bar, shuffle, repeat, like, and volume.
+- **Lyrics** on the focus screen and the expanded widget shows the current song's Spotify lyrics in a large, bold layout like Spicy Lyrics. The active line is highlighted, and word timing is used when Spotify sends it. Click a line to seek. The countdown and the music controls stay on screen, with a smaller clock while lyrics are open.
 - Settings for durations, both playlists (pick from your library or paste a URI), auto-start, a short volume dip on playlist changes, desktop notifications, a chime, and adaptive colors.
 - Optional webcam timelapse, off by default. While a focus block is running it grabs a small frame every few seconds, then saves a video file on your computer. Nothing is uploaded.
 - Stats stored in `localStorage`: today's focus time, a daily streak, and a weekly bar chart. Export CSV or JSON, or clear the history.
@@ -94,6 +95,7 @@ A block that was actually running is still counted if it ends while Spotify is c
 | Match colors to the current song | on | Tint the controls, and feed the reactive background, from the song. Off leaves the static theme |
 | Song-reactive background | on | Cover and color behind the focus screen, settings panel, and expanded widget |
 | Background style | Glass | Glass keeps the cover visible. Blur is the heavier wash |
+| Show lyrics | off | Spotify lyrics on the focus screen and the expanded widget. The same switch as the Lyrics button |
 | Background strength | 70% | Glass gets clearer as this rises. Blur lets more of the cover through the scrim (20–100) |
 | Background motion | Calm | Still, Calm, or Flow. Paused playback and reduced-motion hold the picture still |
 | Timer placement | Floating widget | Floating widget or the player-bar cluster. The widget hides the bar while it is on screen |
@@ -110,7 +112,20 @@ Stats and settings are stored under `study-mode:*` keys in Spicetify's local sto
 
 The streak counts consecutive local days with at least one finished focus block. If you have not finished one today, yesterday's streak still stands until the day is over.
 
-## Lyrics and color
+## Lyrics inside Study Mode
+
+The **Lyrics** button on the focus screen and the expanded card, and **Show lyrics** in settings, open Spotify's lyrics over the glass cover. Spicy Lyrics does not export its parsed lines (they stay inside that extension), and its hosted API needs a key and leaves the machine, so Study Mode does not call it. The lines come from Spotify through Spicetify's Cosmos client (`color-lyrics/v2`, then `wg://lyrics/v1` if that fails).
+
+What you get depends on the track:
+
+- Word timing, when Spotify marks the song syllable-synced. The current word is brighter than the rest of the line.
+- Line timing otherwise. The current line is larger and the earlier lines stay dim.
+- Unsynced text, with a note that it is not tied to the music. Those lines do not seek.
+- **Instrumental**, or **No lyrics for this song**, when Spotify has nothing to show. A failed request says it couldn't load lyrics. The timer keeps running.
+
+Click a synced line to jump the playhead. The list follows the playhead and holds still when the surface is hidden. Reduced motion scrolls without animation. Lyrics are not saved to disk.
+
+## Lyrics view and color
 
 The floating widget, when it is set to the lyrics view, looks for, in order:
 

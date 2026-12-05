@@ -139,6 +139,7 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
     <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
     <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
     <label class="study-mode-check"><input data-field="dynamicBackground" type="checkbox"> Song-reactive background</label>
+    <label class="study-mode-check"><input data-field="showLyrics" type="checkbox"> Show lyrics on the focus screen and widget</label>
     <label>Background strength <span data-live="bg-strength"></span>
       <input data-field="backgroundIntensity" type="range" min="20" max="100" step="5" aria-label="Background strength">
     </label>
@@ -268,6 +269,7 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
   form.querySelector("[data-field='dynamicBackground']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='backgroundMotion']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='backgroundStyle']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+  form.querySelector("[data-field='showLyrics']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='backgroundIntensity']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='timerPlacement']")?.addEventListener("change", () => deps.save(collectPartial(root)));
   form.querySelector("[data-field='floatingScope']")?.addEventListener("change", () => deps.save(collectPartial(root)));
@@ -338,6 +340,10 @@ function paintLive(root: HTMLElement, view: StudyView, deps: PanelDeps): void {
     motion.value = view.settings.backgroundMotion;
   }
   setText(root, "bg-strength", `${view.settings.backgroundIntensity}%`);
+  const lyricsToggle = field(root, "showLyrics");
+  if (lyricsToggle instanceof HTMLInputElement && document.activeElement !== lyricsToggle) {
+    lyricsToggle.checked = view.settings.showLyrics;
+  }
   setText(root, "phase", view.timer.phaseLabel);
   setText(root, "clock", view.timer.timeLabel);
   setText(root, "today", view.todayLabel);
@@ -406,6 +412,7 @@ function fillSettings(root: HTMLElement, settings: Settings): void {
   setChecked(root, "chime", settings.chime);
   setChecked(root, "adaptiveColors", settings.adaptiveColors);
   setChecked(root, "dynamicBackground", settings.dynamicBackground);
+  setChecked(root, "showLyrics", settings.showLyrics);
   setValue(root, "backgroundIntensity", String(settings.backgroundIntensity));
   setValue(root, "backgroundMotion", settings.backgroundMotion);
   setValue(root, "backgroundStyle", settings.backgroundStyle);
@@ -478,6 +485,7 @@ function collectSettings(root: HTMLElement): { ok: true; value: Partial<Settings
       chime: readChecked(root, "chime"),
       adaptiveColors: readChecked(root, "adaptiveColors"),
       dynamicBackground: readChecked(root, "dynamicBackground"),
+      showLyrics: readChecked(root, "showLyrics"),
       backgroundIntensity: readNumber(root, "backgroundIntensity"),
       backgroundMotion: parseBackgroundMotion(readValue(root, "backgroundMotion")),
       backgroundStyle: parseBackgroundStyle(readValue(root, "backgroundStyle")),
