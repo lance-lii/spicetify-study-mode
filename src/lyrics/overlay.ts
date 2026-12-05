@@ -1,9 +1,11 @@
+import { clampTimerScale, resolveTimerScale, scaleFromDrag, TIMER_NATURAL_SIZE, TIMER_SCALE_MAX, TIMER_SCALE_MIN } from "../layout/size.js";
 import type { TimerView } from "../timer/view.js";
+import type { TimerSizing } from "../ui/cluster.js";
 import { ICONS } from "../ui/icons.js";
 import { findLyricsHost } from "./host.js";
 
 export interface LyricsOverlay {
-  update(view: TimerView): void;
+  update(view: TimerView, sizing?: TimerSizing): void;
   destroy(): void;
 }
 
@@ -12,6 +14,8 @@ export interface OverlayHandlers {
   onSkip: () => void;
   onReset: () => void;
   onOpen: () => void;
+  onFocus: () => void;
+  onResize: (scale: number) => void;
 }
 
 export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): LyricsOverlay {
@@ -28,16 +32,58 @@ export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): Ly
   const readout = doc.createElement("span");
   readout.className = "study-mode-readout";
   toggle.append(icon, phase, readout);
+  const resize = doc.createElement("div");
+  resize.className = "study-mode-resize";
+  resize.tabIndex = 0;
+  resize.setAttribute("role", "slider");
+  resize.setAttribute("aria-label", "Resize timer");
+  resize.setAttribute("aria-valuemin", String(TIMER_SCALE_MIN));
+  resize.setAttribute("aria-valuemax", String(TIMER_SCALE_MAX));
+  resize.setAttribute("aria-valuenow", "1");
   badge.append(
     toggle,
     iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip),
     iconButton(doc, "Reset the timer", ICONS.reset, handlers.onReset),
     iconButton(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen),
+    iconButton(doc, "Open focus timer", ICONS.expand, handlers.onFocus),
+    resize,
   );
   let anchored: HTMLElement | null = null;
+  let applied = 1;
+
+  resize.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startScale = applied;
+    const move = (pointer: PointerEvent): void => {
+      const next = scaleFromDrag({ startScale, deltaX: pointer.clientX - startX });
+      applied = next;
+      badge.style.setProperty("--study-timer-scale", String(next));
+      resize.setAttribute("aria-valuenow", String(next));
+    };
+    const up = (pointer: PointerEvent): void => {
+      handlers.onResize(scaleFromDrag({ startScale, deltaX: pointer.clientX - startX }));
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  });
+  resize.addEventListener("keydown", (event) => {
+    const step = event.shiftKey ? 0.1 : 0.05;
+    let next: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowUp") next = clampTimerScale(applied + step);
+    if (event.key === "ArrowLeft" || event.key === "ArrowDown") next = clampTimerScale(applied - step);
+    if (event.key === "Home") next = 1;
+    if (next == null) return;
+    event.preventDefault();
+    handlers.onResize(next);
+  });
 
   return {
-    update(view) {
+    update(view, sizing) {
       const host = findLyricsHost(doc);
       if (!host) {
         badge.hidden = true;
@@ -50,6 +96,17 @@ export function mountLyricsOverlay(doc: Document, handlers: OverlayHandlers): Ly
         badge.dataset.surface = host.surface;
         badge.style.top = `${inset}px`;
         badge.style.right = "16px";
+        const rect = host.element.getBoundingClientRect();
+        applied = resolveTimerScale({
+          mode: sizing?.mode ?? "normal",
+          customScale: sizing?.scale ?? 1,
+          containerWidth: rect.width,
+          containerHeight: rect.height,
+          naturalWidth: TIMER_NATURAL_SIZE.badge.width,
+          naturalHeight: TIMER_NATURAL_SIZE.badge.height,
+        });
+        badge.style.setProperty("--study-timer-scale", String(applied));
+        resize.setAttribute("aria-valuenow", String(applied));
       }
       phase.textContent = view.phaseLabel;
       readout.textContent = view.timeLabel;
