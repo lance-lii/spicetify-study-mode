@@ -1,3 +1,4 @@
+import { resolveTimerScale, TIMER_NATURAL_SIZE, type TimerSizeMode } from "../layout/size.js";
 import type { TimerView } from "../timer/view.js";
 import { ICONS } from "./icons.js";
 
@@ -6,10 +7,16 @@ export interface ClusterHandlers {
   onSkip: () => void;
   onReset: () => void;
   onOpen: () => void;
+  onFocus: () => void;
+}
+
+export interface TimerSizing {
+  mode: TimerSizeMode;
+  scale: number;
 }
 
 export interface TimerCluster {
-  update(view: TimerView): void;
+  update(view: TimerView, sizing?: TimerSizing): void;
   destroy(): void;
 }
 
@@ -39,7 +46,8 @@ export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): Tim
   const skip = iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
   const reset = iconButton(doc, "Reset the timer", ICONS.reset, handlers.onReset);
   const settings = iconButton(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen);
-  cluster.append(toggle, skip, reset, settings);
+  const focus = iconButton(doc, "Open focus timer", ICONS.expand, handlers.onFocus);
+  cluster.append(toggle, skip, reset, settings, focus);
 
   let observer: MutationObserver | null = null;
   let observed: Node | null = null;
@@ -84,9 +92,19 @@ export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): Tim
   mountTopbar(handlers.onOpen);
 
   return {
-    update(view) {
+    update(view, sizing) {
       watch();
       attach();
+      const host = cluster.parentElement?.getBoundingClientRect();
+      const scale = resolveTimerScale({
+        mode: sizing?.mode ?? "normal",
+        customScale: sizing?.scale ?? 1,
+        containerWidth: host?.width,
+        containerHeight: host?.height,
+        naturalWidth: TIMER_NATURAL_SIZE.cluster.width,
+        naturalHeight: TIMER_NATURAL_SIZE.cluster.height,
+      });
+      cluster.style.setProperty("--study-timer-scale", String(scale));
       cluster.dataset.phase = view.phase;
       cluster.dataset.status = view.status;
       cluster.classList.toggle("is-running", view.status === "running");

@@ -6,6 +6,7 @@ import { createSpicetifyStore } from "./platform/store.js";
 import { mountLyricsOverlay } from "./lyrics/overlay.js";
 import { createThemeSync } from "./platform/theme.js";
 import { mountTimerCluster } from "./ui/cluster.js";
+import { mountFocusScreen } from "./ui/focus-screen.js";
 import { createPanel } from "./ui/panel.js";
 import { injectStyles } from "./ui/styles.js";
 
@@ -36,6 +37,24 @@ function start(): void {
     delay: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
   });
 
+  const applySize = (mode: string, scale: number): void => {
+    controller.updateSettings({ timerSizeMode: mode, timerScale: scale });
+    render();
+  };
+  const focus = mountFocusScreen(document, {
+    onToggle: () => {
+      controller.toggle();
+      render();
+    },
+    onSkip: () => {
+      controller.skip();
+      render();
+    },
+    onReset: () => {
+      controller.reset();
+      render();
+    },
+  });
   const panel = createPanel({
     getView: () => controller.view(),
     save: (input) => {
@@ -61,6 +80,8 @@ function start(): void {
     exportCsv: () => controller.exportCsv(),
     exportJson: () => controller.exportJson(),
     loadPlaylists: fetchUserPlaylists,
+    setTimerSize: applySize,
+    openFocus: () => focus.toggle(),
   });
 
   const theme = createThemeSync(document);
@@ -81,14 +102,18 @@ function start(): void {
       panel.open();
       render();
     },
+    onFocus: () => focus.toggle(),
+    onResize: (scale: number) => applySize("custom", scale),
   };
   const cluster = mountTimerCluster(document, handlers);
   const lyrics = mountLyricsOverlay(document, handlers);
 
   const render = (): void => {
     const view = controller.view();
-    cluster.update(view.timer);
-    lyrics.update(view.timer);
+    const sizing = { mode: view.settings.timerSizeMode, scale: view.settings.timerScale };
+    cluster.update(view.timer, sizing);
+    lyrics.update(view.timer, sizing);
+    focus.update(view.timer);
     panel.update(view);
     theme.sync(controller.getSettings().adaptiveColors);
   };

@@ -122,6 +122,57 @@
     return value;
   }
 
+  // src/layout/size.ts
+  var TIMER_SIZE_MODES = ["compact", "normal", "large", "custom", "fit"];
+  var TIMER_SCALE_MIN = 0.7;
+  var TIMER_SCALE_MAX = 2.4;
+  var PRESET_SCALE = {
+    compact: 0.85,
+    normal: 1,
+    large: 1.45
+  };
+  var TIMER_NATURAL_SIZE = {
+    cluster: { width: 220, height: 32 },
+    badge: { width: 240, height: 40 },
+    panel: { width: 280, height: 96 }
+  };
+  function parseTimerSizeMode(value) {
+    if (typeof value === "string" && TIMER_SIZE_MODES.includes(value)) {
+      return value;
+    }
+    return "normal";
+  }
+  function clampTimerScale(value) {
+    if (!Number.isFinite(value)) return 1;
+    const rounded = Math.round(value * 100) / 100;
+    return Math.min(TIMER_SCALE_MAX, Math.max(TIMER_SCALE_MIN, rounded));
+  }
+  function fitTimerScale(input) {
+    const padding = input.padding ?? 32;
+    if (input.naturalWidth <= 0 || input.naturalHeight <= 0) return 1;
+    const availableWidth = input.containerWidth - padding * 2;
+    const availableHeight = input.containerHeight - padding * 2;
+    if (availableWidth <= 0 || availableHeight <= 0) return TIMER_SCALE_MIN;
+    return clampTimerScale(Math.min(availableWidth / input.naturalWidth, availableHeight / input.naturalHeight));
+  }
+  function scaleFromDrag(input) {
+    const pxPerStep = input.pxPerStep ?? 140;
+    if (!Number.isFinite(input.deltaX) || pxPerStep === 0) return clampTimerScale(input.startScale);
+    return clampTimerScale(input.startScale + input.deltaX / pxPerStep);
+  }
+  function resolveTimerScale(input) {
+    if (input.mode === "fit") {
+      return fitTimerScale({
+        containerWidth: input.containerWidth ?? 0,
+        containerHeight: input.containerHeight ?? 0,
+        naturalWidth: input.naturalWidth,
+        naturalHeight: input.naturalHeight
+      });
+    }
+    if (input.mode === "custom") return clampTimerScale(input.customScale);
+    return PRESET_SCALE[input.mode];
+  }
+
   // src/playlists/uri.ts
   var PLAYLIST_ID = "[A-Za-z0-9]{16,32}";
   function normalizePlaylistUri(input) {
@@ -150,7 +201,9 @@
     volumeDipHoldMs: 1200,
     desktopNotifications: true,
     chime: true,
-    adaptiveColors: true
+    adaptiveColors: true,
+    timerSizeMode: "normal",
+    timerScale: 1
   };
   function sanitizeSettings(input) {
     const source = input && typeof input === "object" ? input : {};
@@ -172,7 +225,11 @@
       volumeDipHoldMs: readNumber(source.volumeDipHoldMs, DEFAULT_SETTINGS.volumeDipHoldMs, 200, 5e3),
       desktopNotifications: readBoolean(source.desktopNotifications, DEFAULT_SETTINGS.desktopNotifications),
       chime: readBoolean(source.chime, DEFAULT_SETTINGS.chime),
-      adaptiveColors: readBoolean(source.adaptiveColors, DEFAULT_SETTINGS.adaptiveColors)
+      adaptiveColors: readBoolean(source.adaptiveColors, DEFAULT_SETTINGS.adaptiveColors),
+      timerSizeMode: parseTimerSizeMode(source.timerSizeMode),
+      timerScale: clampTimerScale(
+        typeof source.timerScale === "number" ? source.timerScale : typeof source.timerScale === "string" ? Number(source.timerScale) : DEFAULT_SETTINGS.timerScale
+      )
     };
   }
   function toTimerConfig(settings) {
@@ -990,6 +1047,9 @@
     reset: svg(
       `<path d="M8 2.4a5.6 5.6 0 1 1-4.6 8.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.1 5.2V2.6H5.8"/>`
     ),
+    expand: svg(
+      `<path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/>`
+    ),
     gear: svg(
       `<path d="M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z"/><path d="M6.7 1.6h2.6l.3 1.5c.3.1.6.2.9.4l1.4-.6 1.3 2.2-1.1 1.1c.1.3.1.6.1.9s0 .6-.1.9l1.1 1.1-1.3 2.2-1.4-.6c-.3.2-.6.3-.9.4l-.3 1.5H6.7l-.3-1.5c-.3-.1-.6-.2-.9-.4l-1.4.6-1.3-2.2 1.1-1.1A3.6 3.6 0 0 1 3.6 8c0-.3 0-.6.1-.9L2.6 6.1 3.9 3.9l1.4.6c.3-.2.6-.3.9-.4l.5-2.5z"/>`
     )
@@ -1061,15 +1121,56 @@
     const readout = doc.createElement("span");
     readout.className = "study-mode-readout";
     toggle.append(icon, phase, readout);
+    const resize = doc.createElement("div");
+    resize.className = "study-mode-resize";
+    resize.tabIndex = 0;
+    resize.setAttribute("role", "slider");
+    resize.setAttribute("aria-label", "Resize timer");
+    resize.setAttribute("aria-valuemin", String(TIMER_SCALE_MIN));
+    resize.setAttribute("aria-valuemax", String(TIMER_SCALE_MAX));
+    resize.setAttribute("aria-valuenow", "1");
     badge.append(
       toggle,
       iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip),
       iconButton(doc, "Reset the timer", ICONS.reset, handlers.onReset),
-      iconButton(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen)
+      iconButton(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen),
+      iconButton(doc, "Open focus timer", ICONS.expand, handlers.onFocus),
+      resize
     );
     let anchored = null;
+    let applied = 1;
+    resize.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const startX = event.clientX;
+      const startScale = applied;
+      const move = (pointer) => {
+        const next = scaleFromDrag({ startScale, deltaX: pointer.clientX - startX });
+        applied = next;
+        badge.style.setProperty("--study-timer-scale", String(next));
+        resize.setAttribute("aria-valuenow", String(next));
+      };
+      const up = (pointer) => {
+        handlers.onResize(scaleFromDrag({ startScale, deltaX: pointer.clientX - startX }));
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+    resize.addEventListener("keydown", (event) => {
+      const step = event.shiftKey ? 0.1 : 0.05;
+      let next = null;
+      if (event.key === "ArrowRight" || event.key === "ArrowUp") next = clampTimerScale(applied + step);
+      if (event.key === "ArrowLeft" || event.key === "ArrowDown") next = clampTimerScale(applied - step);
+      if (event.key === "Home") next = 1;
+      if (next == null) return;
+      event.preventDefault();
+      handlers.onResize(next);
+    });
     return {
-      update(view) {
+      update(view, sizing) {
         const host = findLyricsHost(doc);
         if (!host) {
           badge.hidden = true;
@@ -1082,6 +1183,17 @@
           badge.dataset.surface = host.surface;
           badge.style.top = `${inset}px`;
           badge.style.right = "16px";
+          const rect = host.element.getBoundingClientRect();
+          applied = resolveTimerScale({
+            mode: sizing?.mode ?? "normal",
+            customScale: sizing?.scale ?? 1,
+            containerWidth: rect.width,
+            containerHeight: rect.height,
+            naturalWidth: TIMER_NATURAL_SIZE.badge.width,
+            naturalHeight: TIMER_NATURAL_SIZE.badge.height
+          });
+          badge.style.setProperty("--study-timer-scale", String(applied));
+          resize.setAttribute("aria-valuenow", String(applied));
         }
         phase.textContent = view.phaseLabel;
         readout.textContent = view.timeLabel;
@@ -1427,7 +1539,8 @@
     const skip2 = iconButton2(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
     const reset2 = iconButton2(doc, "Reset the timer", ICONS.reset, handlers.onReset);
     const settings = iconButton2(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen);
-    cluster.append(toggle, skip2, reset2, settings);
+    const focus = iconButton2(doc, "Open focus timer", ICONS.expand, handlers.onFocus);
+    cluster.append(toggle, skip2, reset2, settings, focus);
     let observer = null;
     let observed = null;
     let attachQueued = false;
@@ -1466,9 +1579,19 @@
     watch();
     mountTopbar(handlers.onOpen);
     return {
-      update(view) {
+      update(view, sizing) {
         watch();
         attach();
+        const host = cluster.parentElement?.getBoundingClientRect();
+        const scale = resolveTimerScale({
+          mode: sizing?.mode ?? "normal",
+          customScale: sizing?.scale ?? 1,
+          containerWidth: host?.width,
+          containerHeight: host?.height,
+          naturalWidth: TIMER_NATURAL_SIZE.cluster.width,
+          naturalHeight: TIMER_NATURAL_SIZE.cluster.height
+        });
+        cluster.style.setProperty("--study-timer-scale", String(scale));
         cluster.dataset.phase = view.phase;
         cluster.dataset.status = view.status;
         cluster.classList.toggle("is-running", view.status === "running");
@@ -1510,6 +1633,106 @@
       new Spicetify.Topbar.Button("Study Mode", ICONS.study, () => onOpen(), false, true);
     } catch (error) {
       console.error("[study-mode] topbar button failed", error);
+    }
+  }
+
+  // src/ui/focus-screen.ts
+  function mountFocusScreen(doc, handlers) {
+    const screen = doc.createElement("div");
+    screen.id = "study-mode-focus";
+    screen.hidden = true;
+    screen.setAttribute("role", "dialog");
+    screen.setAttribute("aria-modal", "true");
+    screen.setAttribute("aria-label", "Focus timer");
+    const phase = doc.createElement("p");
+    phase.className = "study-mode-phase";
+    const clock = doc.createElement("p");
+    clock.className = "study-mode-clock";
+    const actions = doc.createElement("div");
+    actions.className = "study-mode-actions";
+    const toggle = actionButton(doc, handlers.onToggle, "Start");
+    const skip2 = actionButton(doc, handlers.onSkip, "Skip");
+    const reset2 = actionButton(doc, handlers.onReset, "Reset");
+    const fullscreen = actionButton(doc, () => void toggleDocumentFullscreen(screen), "Full screen");
+    fullscreen.setAttribute("aria-label", "Toggle document full screen");
+    const exit = actionButton(doc, () => close(), "Exit");
+    exit.setAttribute("aria-label", "Exit focus timer");
+    actions.append(toggle, skip2, reset2, fullscreen, exit);
+    screen.append(phase, clock, actions);
+    doc.body.append(screen);
+    let open = false;
+    let previousFocus = null;
+    const onKey = (event) => {
+      if (!open || event.key !== "Escape") return;
+      event.preventDefault();
+      close();
+    };
+    const onFullscreenChange = () => {
+      fullscreen.textContent = doc.fullscreenElement === screen ? "Exit full screen" : "Full screen";
+    };
+    doc.addEventListener("keydown", onKey);
+    doc.addEventListener("fullscreenchange", onFullscreenChange);
+    function openScreen() {
+      if (open) return;
+      previousFocus = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
+      open = true;
+      screen.hidden = false;
+      toggle.focus();
+    }
+    function close() {
+      if (!open) return;
+      open = false;
+      screen.hidden = true;
+      if (doc.fullscreenElement === screen) void doc.exitFullscreen?.().catch(() => void 0);
+      previousFocus?.focus();
+      previousFocus = null;
+    }
+    return {
+      toggle() {
+        if (open) close();
+        else openScreen();
+      },
+      close,
+      update(view) {
+        phase.textContent = view.phaseLabel;
+        clock.textContent = view.timeLabel;
+        toggle.textContent = view.primaryLabel;
+        toggle.setAttribute("aria-label", view.tooltip);
+        const icon = view.primaryAction === "pause" ? ICONS.pause : ICONS.play;
+        if (toggle.dataset.icon !== view.primaryAction) {
+          toggle.dataset.icon = view.primaryAction;
+          const mark = doc.createElement("span");
+          mark.className = "study-mode-icon";
+          mark.innerHTML = icon;
+          toggle.replaceChildren(mark, doc.createTextNode(` ${view.primaryLabel}`));
+        }
+      },
+      isOpen: () => open,
+      destroy() {
+        doc.removeEventListener("keydown", onKey);
+        doc.removeEventListener("fullscreenchange", onFullscreenChange);
+        close();
+        screen.remove();
+      }
+    };
+  }
+  function actionButton(doc, onClick, label) {
+    const element = doc.createElement("button");
+    element.type = "button";
+    element.textContent = label;
+    element.addEventListener("click", (event) => {
+      event.preventDefault();
+      onClick();
+    });
+    return element;
+  }
+  async function toggleDocumentFullscreen(screen) {
+    try {
+      if (document.fullscreenElement === screen) await document.exitFullscreen();
+      else await screen.requestFullscreen();
+    } catch (error) {
+      console.error("[study-mode] fullscreen failed", error);
+      Spicetify?.showNotification?.("This Spotify window blocked full screen. The focus timer stays as an overlay.");
     }
   }
 
@@ -1609,6 +1832,21 @@
     <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
     <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
     <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
+    <label>Timer size
+      <select data-field="timerSizeMode">
+        <option value="compact">Compact</option>
+        <option value="normal">Normal</option>
+        <option value="large">Large</option>
+        <option value="custom">Custom</option>
+        <option value="fit">Fit to container</option>
+      </select>
+    </label>
+    <label>Custom scale <span data-live="scale"></span>
+      <input data-field="timerScale" type="range" min="0.7" max="2.4" step="0.05" aria-label="Timer scale">
+    </label>
+    <div class="study-mode-actions">
+      <button type="button" data-action="focus-screen">Open focus screen</button>
+    </div>
     <div class="study-mode-actions">
       <button type="submit" class="study-mode-primary">Save settings</button>
     </div>
@@ -1632,6 +1870,15 @@
     });
     const ratio = form.querySelector("[data-field='volumeDipRatio']");
     ratio?.addEventListener("input", () => paintDip(root));
+    form.querySelector("[data-field='timerSizeMode']")?.addEventListener("change", () => {
+      const mode = parseTimerSizeMode(readValue(root, "timerSizeMode"));
+      const scale = mode === "compact" || mode === "normal" || mode === "large" ? PRESET_SCALE[mode] : readNumber2(root, "timerScale");
+      deps.setTimerSize(mode, scale);
+    });
+    form.querySelector("[data-field='timerScale']")?.addEventListener("input", () => {
+      deps.setTimerSize("custom", clampTimerScale(readNumber2(root, "timerScale")));
+    });
+    form.querySelector("[data-action='focus-screen']")?.addEventListener("click", () => deps.openFocus());
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const error = root.querySelector("[data-live='error']");
@@ -1662,6 +1909,24 @@
     return root;
   }
   function paintLive(root, view) {
+    const scale = resolveTimerScale({
+      mode: view.settings.timerSizeMode,
+      customScale: view.settings.timerScale,
+      containerWidth: root.clientWidth,
+      containerHeight: Math.max(root.clientHeight, 180),
+      naturalWidth: TIMER_NATURAL_SIZE.panel.width,
+      naturalHeight: TIMER_NATURAL_SIZE.panel.height
+    });
+    root.style.setProperty("--study-timer-scale", String(scale));
+    const sizeSelect = field(root, "timerSizeMode");
+    if (sizeSelect instanceof HTMLSelectElement && document.activeElement !== sizeSelect) {
+      sizeSelect.value = view.settings.timerSizeMode;
+    }
+    const sizeSlider = field(root, "timerScale");
+    if (sizeSlider instanceof HTMLInputElement && document.activeElement !== sizeSlider) {
+      sizeSlider.value = String(view.settings.timerScale);
+    }
+    setText(root, "scale", `${Math.round(view.settings.timerScale * 100)}%`);
     setText(root, "phase", view.timer.phaseLabel);
     setText(root, "clock", view.timer.timeLabel);
     setText(root, "today", view.todayLabel);
@@ -1710,6 +1975,8 @@
     setChecked(root, "desktopNotifications", settings.desktopNotifications);
     setChecked(root, "chime", settings.chime);
     setChecked(root, "adaptiveColors", settings.adaptiveColors);
+    setValue(root, "timerSizeMode", settings.timerSizeMode);
+    setValue(root, "timerScale", String(settings.timerScale));
     paintDip(root);
   }
   function fillPlaylists(root, name, playlists) {
@@ -1759,7 +2026,9 @@
         volumeDipRatio: readNumber2(root, "volumeDipRatio"),
         desktopNotifications: readChecked(root, "desktopNotifications"),
         chime: readChecked(root, "chime"),
-        adaptiveColors: readChecked(root, "adaptiveColors")
+        adaptiveColors: readChecked(root, "adaptiveColors"),
+        timerSizeMode: parseTimerSizeMode(readValue(root, "timerSizeMode")),
+        timerScale: clampTimerScale(readNumber2(root, "timerScale"))
       }
     };
   }
@@ -1767,6 +2036,11 @@
     const input = field(root, name);
     if (!(input instanceof HTMLInputElement)) return "";
     return normalizePlaylistUri(input.value);
+  }
+  function readValue(root, name) {
+    const input = field(root, name);
+    if (input instanceof HTMLInputElement || input instanceof HTMLSelectElement) return input.value;
+    return "";
   }
   function readNumber2(root, name) {
     const input = field(root, name);
@@ -1786,7 +2060,7 @@
   }
   function setValue(root, name, value) {
     const input = field(root, name);
-    if (input instanceof HTMLInputElement) input.value = value;
+    if (input instanceof HTMLInputElement || input instanceof HTMLSelectElement) input.value = value;
   }
   function setChecked(root, name, checked) {
     const input = field(root, name);
@@ -1809,9 +2083,9 @@
 #study-mode-cluster {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: calc(2px * var(--study-timer-scale, 1));
   margin: 0 8px;
-  height: 32px;
+  height: auto;
   max-width: 100%;
   -webkit-app-region: no-drag;
   color: var(--study-muted, var(--spice-subtext, #b3b3b3));
@@ -1832,10 +2106,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 32px;
-  min-width: 32px;
-  padding: 0 8px;
+  gap: calc(6px * var(--study-timer-scale, 1));
+  height: calc(32px * var(--study-timer-scale, 1));
+  min-width: calc(32px * var(--study-timer-scale, 1));
+  padding: 0 calc(8px * var(--study-timer-scale, 1));
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -1868,12 +2142,12 @@ html[data-study-theme] #study-mode-cluster {
   line-height: 1;
 }
 #study-mode-cluster .study-mode-readout {
-  font-size: 13px;
+  font-size: calc(13px * var(--study-timer-scale, 1));
   font-weight: 700;
   color: var(--study-text, var(--spice-text, #fff));
 }
 #study-mode-cluster .study-mode-phase {
-  font-size: 10px;
+  font-size: calc(10px * var(--study-timer-scale, 1));
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1881,6 +2155,8 @@ html[data-study-theme] #study-mode-cluster {
 #study-mode-cluster svg {
   display: block;
   flex: 0 0 auto;
+  width: calc(16px * var(--study-timer-scale, 1));
+  height: calc(16px * var(--study-timer-scale, 1));
 }
 
 #study-mode-panel {
@@ -1910,7 +2186,7 @@ html[data-study-theme] #study-mode-cluster {
 }
 #study-mode-panel .study-mode-clock {
   margin: 2px 0 12px;
-  font-size: 64px;
+  font-size: calc(64px * var(--study-timer-scale, 1));
   font-weight: 700;
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
@@ -2024,7 +2300,7 @@ html[data-study-theme] #study-mode-cluster {
     grid-template-columns: 1fr;
   }
   #study-mode-panel .study-mode-clock {
-    font-size: 48px;
+    font-size: calc(48px * var(--study-timer-scale, 1));
   }
 }
 
@@ -2033,7 +2309,7 @@ html[data-study-theme] #study-mode-cluster {
   z-index: 40;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: calc(2px * var(--study-timer-scale, 1));
   max-width: calc(100vw - 24px);
   padding: 4px 6px 4px 10px;
   border: 1px solid color-mix(in srgb, var(--study-accent, #1ed760) 65%, transparent);
@@ -2053,10 +2329,10 @@ html[data-study-theme] #study-mode-cluster {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 32px;
-  min-width: 32px;
-  padding: 0 8px;
+  gap: calc(6px * var(--study-timer-scale, 1));
+  height: calc(32px * var(--study-timer-scale, 1));
+  min-width: calc(32px * var(--study-timer-scale, 1));
+  padding: 0 calc(8px * var(--study-timer-scale, 1));
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -2072,20 +2348,97 @@ html[data-study-theme] #study-mode-cluster {
   outline-offset: 1px;
 }
 #study-mode-lyrics .study-mode-phase {
-  font-size: 10px;
+  font-size: calc(10px * var(--study-timer-scale, 1));
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--study-muted, rgba(255, 255, 255, 0.72));
 }
 #study-mode-lyrics .study-mode-readout {
-  font-size: 14px;
+  font-size: calc(14px * var(--study-timer-scale, 1));
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--study-accent, #fff);
 }
 #study-mode-lyrics svg {
   display: block;
+  width: calc(16px * var(--study-timer-scale, 1));
+  height: calc(16px * var(--study-timer-scale, 1));
+}
+.study-mode-resize {
+  width: calc(14px * var(--study-timer-scale, 1));
+  height: calc(28px * var(--study-timer-scale, 1));
+  margin-left: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--study-text, #fff) 35%, transparent);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.study-mode-resize:focus-visible {
+  outline: 2px solid var(--study-accent, #1ed760);
+  outline-offset: 2px;
+}
+#study-mode-focus {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 32px;
+  background: var(--study-bg, #0e0e0e);
+  color: var(--study-text, #fff);
+}
+#study-mode-focus[hidden] {
+  display: none;
+}
+#study-mode-focus .study-mode-phase {
+  margin: 0;
+  font-size: clamp(1rem, 3vw, 2rem);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--study-accent, #1ed760);
+}
+#study-mode-focus .study-mode-clock {
+  margin: 0;
+  font-size: clamp(4.5rem, 18vw, 12rem);
+  font-weight: 700;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+#study-mode-focus .study-mode-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+#study-mode-focus button {
+  min-width: 96px;
+  min-height: 48px;
+  padding: 12px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--study-text, #fff);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+#study-mode-focus button:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+#study-mode-focus button:focus-visible {
+  outline: 3px solid var(--study-accent, #1ed760);
+  outline-offset: 3px;
+}
+#study-mode-focus button:first-child {
+  background: var(--study-accent, #1ed760);
+  color: var(--study-on-accent, #000);
 }
 `;
   function injectStyles(doc = document) {
@@ -2120,6 +2473,24 @@ html[data-study-theme] #study-mode-cluster {
       notifier: createNotifier(),
       delay: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms))
     });
+    const applySize = (mode, scale) => {
+      controller.updateSettings({ timerSizeMode: mode, timerScale: scale });
+      render();
+    };
+    const focus = mountFocusScreen(document, {
+      onToggle: () => {
+        controller.toggle();
+        render();
+      },
+      onSkip: () => {
+        controller.skip();
+        render();
+      },
+      onReset: () => {
+        controller.reset();
+        render();
+      }
+    });
     const panel = createPanel({
       getView: () => controller.view(),
       save: (input) => {
@@ -2144,7 +2515,9 @@ html[data-study-theme] #study-mode-cluster {
       },
       exportCsv: () => controller.exportCsv(),
       exportJson: () => controller.exportJson(),
-      loadPlaylists: fetchUserPlaylists
+      loadPlaylists: fetchUserPlaylists,
+      setTimerSize: applySize,
+      openFocus: () => focus.toggle()
     });
     const theme = createThemeSync(document);
     const handlers = {
@@ -2163,14 +2536,18 @@ html[data-study-theme] #study-mode-cluster {
       onOpen: () => {
         panel.open();
         render();
-      }
+      },
+      onFocus: () => focus.toggle(),
+      onResize: (scale) => applySize("custom", scale)
     };
     const cluster = mountTimerCluster(document, handlers);
     const lyrics = mountLyricsOverlay(document, handlers);
     const render = () => {
       const view = controller.view();
-      cluster.update(view.timer);
-      lyrics.update(view.timer);
+      const sizing = { mode: view.settings.timerSizeMode, scale: view.settings.timerScale };
+      cluster.update(view.timer, sizing);
+      lyrics.update(view.timer, sizing);
+      focus.update(view.timer);
       panel.update(view);
       theme.sync(controller.getSettings().adaptiveColors);
     };

@@ -1,3 +1,4 @@
+import { clampTimerScale, parseTimerSizeMode, type TimerSizeMode } from "../layout/size.js";
 import type { TimerConfig } from "../timer/machine.js";
 import { normalizePlaylistUri } from "../playlists/uri.js";
 
@@ -17,6 +18,9 @@ export interface Settings {
   chime: boolean;
   /** Tint the timer from the song. Off keeps the static Spotify theme. */
   adaptiveColors: boolean;
+  timerSizeMode: TimerSizeMode;
+  /** Used when the mode is custom, and remembered when a preset is chosen. */
+  timerScale: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -33,6 +37,8 @@ export const DEFAULT_SETTINGS: Settings = {
   desktopNotifications: true,
   chime: true,
   adaptiveColors: true,
+  timerSizeMode: "normal",
+  timerScale: 1,
 };
 
 export function sanitizeSettings(input: unknown): Settings {
@@ -56,6 +62,14 @@ export function sanitizeSettings(input: unknown): Settings {
     desktopNotifications: readBoolean(source.desktopNotifications, DEFAULT_SETTINGS.desktopNotifications),
     chime: readBoolean(source.chime, DEFAULT_SETTINGS.chime),
     adaptiveColors: readBoolean(source.adaptiveColors, DEFAULT_SETTINGS.adaptiveColors),
+    timerSizeMode: parseTimerSizeMode(source.timerSizeMode),
+    timerScale: clampTimerScale(
+      typeof source.timerScale === "number"
+        ? source.timerScale
+        : typeof source.timerScale === "string"
+          ? Number(source.timerScale)
+          : DEFAULT_SETTINGS.timerScale,
+    ),
   };
 }
 
