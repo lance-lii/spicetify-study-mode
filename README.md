@@ -114,13 +114,15 @@ The streak counts consecutive local days with at least one finished focus block.
 
 ## Lyrics inside Study Mode
 
-The **Lyrics** button on the focus screen and the expanded card, and **Show lyrics** in settings, open Spotify's lyrics over the glass cover. Spicy Lyrics does not export its parsed lines (they stay inside that extension), and its hosted API needs a key and leaves the machine, so Study Mode does not call it. The lines come from Spotify through Spicetify's Cosmos client (`color-lyrics/v2`, then `wg://lyrics/v1` if that fails).
+The **Lyrics** button on the focus screen and the expanded card, and **Show lyrics** in settings, open Spotify's lyrics over the glass cover. Spicy Lyrics keeps its parsed lines inside that extension. Its API requires a key, and the terms say not to ship a secret key in an extension, so Study Mode does not call it or read its cache. The lines come from Spotify through Spicetify's Cosmos client (`color-lyrics/v2`, then `wg://lyrics/v1` if that fails). The motion matches Spicy's renderer: a left-to-right fill, a small lift and glow, neighbors that blur with distance, a spring that holds the active line, and three dots across a gap longer than about three seconds. Line-synced songs fill the whole line. Unsynced songs scroll as plain text. Lyrics stay in memory for the current track and are not written to disk.
 
 What you get depends on the track:
 
-- Word timing, when Spotify marks the song syllable-synced. The current word is brighter than the rest of the line.
-- Line timing otherwise. The current line is larger and the earlier lines stay dim.
-- Unsynced text, with a note that it is not tied to the music. Those lines do not seek.
+- Word timing, when Spotify marks the song syllable-synced. Each syllable fills left to right, with a slight scale and glow. This is not Spicy's community syllable sync, so a song that is karaoke in Spicy can still be line-synced here.
+- Line timing otherwise. The whole line fills smoothly.
+- A long gap draws three dots that fill one after another.
+- A background vocal, when the payload includes one, sits smaller and offset. Spotify's usual payload does not include those parts.
+- Unsynced text scrolls as plain type and does not seek.
 - **Instrumental**, or **No lyrics for this song**, when Spotify has nothing to show. A failed request says it couldn't load lyrics. The timer keeps running.
 
 Click a synced line to jump the playhead. The list follows the playhead and holds still when the surface is hidden. Reduced motion scrolls without animation. Lyrics are not saved to disk.

@@ -1596,22 +1596,6 @@
     }
     return { sync, lines: parsed, provider };
   }
-  function highlightIndex(page, positionMs) {
-    if (page.sync !== "line" && page.sync !== "word") return -1;
-    return activeLineIndex(page.lines, positionMs);
-  }
-  function activeLineIndex(lines, positionMs) {
-    if (!Number.isFinite(positionMs)) return -1;
-    let active = -1;
-    for (const line of lines) {
-      if (line.startMs <= positionMs) active += 1;
-      else break;
-    }
-    return active;
-  }
-  function activeWordIndex(words, positionMs) {
-    return activeLineIndex(words, positionMs);
-  }
   function lineSeekMs(line) {
     if (!Number.isFinite(line.startMs)) return 0;
     return Math.max(0, Math.round(line.startMs));
@@ -1790,6 +1774,193 @@
     if (current) current.style.opacity = String(look.artOpacity);
   }
 
+  // src/lyrics/perform.ts
+  var INTERLUDE_GAP_MS = 3e3;
+  function clamp01(value) {
+    if (!Number.isFinite(value)) return 0;
+    return Math.min(1, Math.max(0, value));
+  }
+  function progressAt(positionMs, startMs, endMs) {
+    if (!Number.isFinite(positionMs)) return 0;
+    const span = endMs - startMs;
+    if (!Number.isFinite(span) || span <= 0) return positionMs >= endMs ? 1 : 0;
+    return clamp01((positionMs - startMs) / span);
+  }
+  function wordFill(progress) {
+    return -20 + 120 * clamp01(progress);
+  }
+  function lineFill(progress) {
+    return clamp01(progress) * 100;
+  }
+  function distanceBlur(distance) {
+    if (!Number.isFinite(distance) || distance <= 0) return 0;
+    const multiplier = 1.25;
+    const cap = multiplier * 5 + multiplier * 0.465;
+    return Math.min(multiplier * distance, cap);
+  }
+  function scrollAnchor(lineTop, lineHeight, viewHeight) {
+    if (!Number.isFinite(lineTop) || !Number.isFinite(viewHeight) || viewHeight <= 0) return 0;
+    const height = Number.isFinite(lineHeight) ? lineHeight : 0;
+    return lineTop - (viewHeight / 2 - height / 2) + 30;
+  }
+  var WORD_SCALE = [
+    { t: 0, v: 0.95 },
+    { t: 0.7, v: 1.0505 },
+    { t: 1, v: 1 }
+  ];
+  var WORD_LIFT = [
+    { t: 0, v: 0.01 },
+    { t: 0.9, v: -1 / 60 },
+    { t: 1, v: 0 }
+  ];
+  var WORD_GLOW = [
+    { t: 0, v: 0 },
+    { t: 0.15, v: 1 },
+    { t: 0.6, v: 1 },
+    { t: 1, v: 0 }
+  ];
+  var DOT_SCALE = [
+    { t: 0, v: 0.75 },
+    { t: 0.7, v: 1.05 },
+    { t: 1, v: 1 }
+  ];
+  var DOT_OPACITY = [
+    { t: 0, v: 0.35 },
+    { t: 0.6, v: 1 },
+    { t: 1, v: 1 }
+  ];
+  function sampleCurve(points, x) {
+    if (points.length === 0) return 0;
+    const at = Number.isFinite(x) ? x : 0;
+    if (at <= points[0].t) return points[0].v;
+    const last = points[points.length - 1];
+    if (at >= last.t) return last.v;
+    for (let index = 1; index < points.length; index += 1) {
+      const next = points[index];
+      if (at <= next.t) {
+        const prev = points[index - 1];
+        const span = next.t - prev.t;
+        const mix2 = span === 0 ? 0 : (at - prev.t) / span;
+        return prev.v + (next.v - prev.v) * mix2;
+      }
+    }
+    return last.v;
+  }
+  function wordPose(progress) {
+    const amount = clamp01(progress);
+    return {
+      fill: wordFill(amount),
+      scale: sampleCurve(WORD_SCALE, amount),
+      lift: sampleCurve(WORD_LIFT, amount),
+      glow: sampleCurve(WORD_GLOW, amount)
+    };
+  }
+  function dotPose(progress) {
+    const amount = clamp01(progress);
+    return { scale: sampleCurve(DOT_SCALE, amount), opacity: sampleCurve(DOT_OPACITY, amount) };
+  }
+  function createSpring(value, frequency = 0.88, damping = 0.64) {
+    return { p: value, v: 0, g: value, f: frequency, d: damping };
+  }
+  function stepSpring(spring, dt) {
+    if (!Number.isFinite(dt) || dt <= 0 || spring.f <= 0) return spring.p;
+    const f = spring.f * 2 * Math.PI;
+    const d = spring.d;
+    const g = spring.g;
+    const o = spring.p - g;
+    let p = spring.p;
+    let v = spring.v;
+    if (Math.abs(d - 1) < 1e-6) {
+      const q = Math.exp(-f * dt);
+      const w = dt * q;
+      p = o * (q + w * f) + v * w + g;
+      v = v * (q - w * f) - o * (w * f * f);
+    } else if (d < 1) {
+      const q = Math.exp(-d * f * dt);
+      const c = Math.sqrt(1 - d * d);
+      const i = Math.cos(dt * f * c);
+      const j = Math.sin(dt * f * c);
+      const z = c > 1e-5 ? j / c : dt * f;
+      const y = f * c > 1e-5 ? j / (f * c) : dt;
+      p = (o * (i + z * d) + v * y) * q + g;
+      v = (v * (i - z * d) - o * (z * f)) * q;
+    } else {
+      const c = Math.sqrt(d * d - 1);
+      const r1 = -f * (d + c);
+      const r2 = -f * (d - c);
+      const co2 = (v - o * r1) / (2 * f * c);
+      const co1 = Math.exp(r1 * dt) * (o - co2);
+      p = co1 + co2 * Math.exp(r2 * dt) + g;
+      v = co1 * r1 + co2 * Math.exp(r2 * dt) * r2;
+    }
+    spring.p = p;
+    spring.v = v;
+    return p;
+  }
+  function interludeDots(startMs, endMs) {
+    const total = Math.max(0, endMs - startMs);
+    const pad = -550;
+    const base = total / 3;
+    const origin = startMs;
+    const first = Math.max(origin, origin + base + pad / 3);
+    const second = Math.max(first, origin + base * 2 + pad * 2 / 3);
+    const third = Math.max(second, origin + total + pad);
+    return [
+      { startMs: origin, endMs: first },
+      { startMs: first, endMs: second },
+      { startMs: second, endMs: third }
+    ];
+  }
+  function stageLines(page) {
+    if (page.sync !== "line" && page.sync !== "word") {
+      return page.lines.map((line) => stageFrom(line, false));
+    }
+    const staged = [];
+    const first = page.lines[0];
+    if (first && first.startMs >= INTERLUDE_GAP_MS) staged.push(dotStage(0, first.startMs));
+    for (let index = 0; index < page.lines.length; index += 1) {
+      const line = page.lines[index];
+      staged.push(stageFrom(line, false));
+      if (line.backgroundWords && line.backgroundWords.length > 0) {
+        staged.push({
+          text: line.backgroundWords.map((word) => word.text).join(""),
+          startMs: line.backgroundWords[0]?.startMs ?? line.startMs,
+          endMs: line.backgroundWords[line.backgroundWords.length - 1]?.endMs ?? line.endMs,
+          words: line.backgroundWords,
+          dots: false,
+          background: true,
+          opposite: line.opposite === true
+        });
+      }
+      const next = page.lines[index + 1];
+      if (next && next.startMs - line.endMs >= INTERLUDE_GAP_MS) staged.push(dotStage(line.endMs, next.startMs));
+    }
+    return staged;
+  }
+  function stageFrom(line, dots) {
+    return {
+      text: line.text,
+      startMs: line.startMs,
+      endMs: line.endMs,
+      words: line.words,
+      dots,
+      background: line.background === true,
+      opposite: line.opposite === true
+    };
+  }
+  function dotStage(startMs, endMs) {
+    const dots = interludeDots(startMs, endMs);
+    return {
+      text: "",
+      startMs,
+      endMs,
+      words: dots.map((dot) => ({ text: "\u2022", startMs: dot.startMs, endMs: dot.endMs })),
+      dots: true,
+      background: false,
+      opposite: false
+    };
+  }
+
   // src/ui/lyric-panel.ts
   function mountLyricPanel(doc, onSeek) {
     const root = doc.createElement("section");
@@ -1804,15 +1975,47 @@
     credit.className = "study-mode-lyrics-credit";
     root.append(note, scroller, credit);
     let signature = "";
-    let lastActive = -2;
+    let rows = [];
+    let feed = null;
+    let reported = Number.NaN;
+    let clockPos = 0;
+    let clockAt = 0;
+    let running = false;
+    let frame = 0;
+    let lastFrame = 0;
+    let scrollSpring = createSpring(0, 1.1, 1);
+    let userScrollAt = 0;
+    let writingScroll = false;
+    let measuredFor = -2;
+    let lineTops = [];
+    let lineHeights = [];
+    scroller.addEventListener("wheel", () => {
+      userScrollAt = performance.now();
+    }, { passive: true });
+    scroller.addEventListener("pointerdown", () => {
+      userScrollAt = performance.now();
+    });
+    scroller.addEventListener("scroll", () => {
+      if (!writingScroll) scrollSpring.p = scroller.scrollTop;
+    });
+    const measure = () => {
+      lineTops = rows.map((row) => row.element.offsetTop);
+      lineHeights = rows.map((row) => row.element.offsetHeight);
+      measuredFor = -2;
+    };
     const rebuild = (state) => {
       scroller.replaceChildren();
-      lastActive = -2;
+      const staged = stageLines(state.page);
       const seekable = state.page.sync === "line" || state.page.sync === "word";
-      state.page.lines.forEach((line, index) => {
-        const row = doc.createElement(seekable ? "button" : "p");
+      const lineMode = state.page.sync === "line";
+      rows = staged.map((line) => {
+        const row = doc.createElement(seekable && !line.dots ? "button" : "div");
         row.className = "study-mode-lyric-line";
-        row.dataset.index = String(index);
+        if (line.dots) row.classList.add("is-dots");
+        if (line.background) row.classList.add("is-background");
+        if (line.opposite) row.classList.add("is-opposite");
+        if (lineMode && !line.dots) row.classList.add("is-line-fill");
+        if (state.page.sync === "static") row.classList.add("is-static");
         if (row instanceof HTMLButtonElement) {
           row.type = "button";
           row.addEventListener("click", (event) => {
@@ -1821,53 +2024,101 @@
             onSeek(lineSeekMs(line));
           });
         }
-        if (line.words.length > 0) {
+        const words = [];
+        if (line.dots) {
+          for (const word of line.words) {
+            const dot = doc.createElement("span");
+            dot.className = "study-mode-lyric-dot";
+            dot.setAttribute("aria-hidden", "true");
+            row.append(dot);
+            words.push(wordView(dot, word.startMs, word.endMs, true));
+          }
+        } else if (lineMode || line.words.length === 0) {
+          row.textContent = line.text;
+        } else {
           for (const word of line.words) {
             const piece = doc.createElement("span");
             piece.className = "study-mode-lyric-word";
             piece.textContent = word.text;
             row.append(piece);
+            words.push(wordView(piece, word.startMs, word.endMs, false));
           }
-        } else {
-          row.textContent = line.text;
         }
         scroller.append(row);
+        return { element: row, line, words, lineFill: lineMode && !line.dots };
       });
+      measure();
     };
-    const paintActive = (state) => {
-      const active = highlightIndex(state.page, state.positionMs);
-      const rows = scroller.children;
+    const paint = (positionMs, dt, reduced) => {
+      if (rows.length === 0) return;
+      let active = -1;
       for (let index = 0; index < rows.length; index += 1) {
-        const row = rows[index];
-        if (!(row instanceof HTMLElement)) continue;
-        row.classList.toggle("is-active", index === active);
-        row.classList.toggle("is-sung", active >= 0 && index < active);
-        if (row instanceof HTMLButtonElement) {
-          if (index === active) row.setAttribute("aria-current", "true");
-          else row.removeAttribute("aria-current");
-        }
-        const line = state.page.lines[index];
-        const wordActive = line && index === active ? activeWordIndex(line.words, state.positionMs) : -1;
-        const pieces = row.querySelectorAll(".study-mode-lyric-word");
-        pieces.forEach((piece, wordIndex) => {
-          piece.classList.toggle("is-active", wordIndex === wordActive);
-          piece.classList.toggle("is-sung", wordActive >= 0 && wordIndex < wordActive);
+        if (rows[index].line.startMs <= positionMs) active = index;
+        else break;
+      }
+      const animated = feed?.page.sync === "line" || feed?.page.sync === "word";
+      if (animated && active !== measuredFor) {
+        rows.forEach((row, index) => {
+          const distance = active < 0 ? index + 1 : Math.abs(index - active);
+          const blur = reduced ? 0 : distanceBlur(distance);
+          row.element.style.setProperty("--line-blur", `${blur.toFixed(2)}px`);
+          row.element.classList.toggle("is-active", index === active);
+          row.element.classList.toggle("is-sung", active >= 0 && index < active);
+          if (row.element instanceof HTMLButtonElement) {
+            if (index === active) row.element.setAttribute("aria-current", "true");
+            else row.element.removeAttribute("aria-current");
+          }
+          if (index !== active) poseRow(row, active >= 0 && index < active ? row.line.endMs : row.line.startMs - 1, 0, true, false);
         });
+        measuredFor = active;
       }
-      if (active !== lastActive && active >= 0) {
+      if (animated && active >= 0) {
         const row = rows[active];
-        if (row instanceof HTMLElement) {
-          const top = row.offsetTop - scroller.clientHeight / 2 + row.clientHeight / 2;
-          scroller.scrollTo({ top: Math.max(0, top), behavior: state.reducedMotion ? "auto" : "smooth" });
-        }
-        lastActive = active;
+        if (row) poseRow(row, positionMs, dt, reduced, true);
       }
+      if (!animated || active < 0) return;
+      const now = performance.now();
+      if (now - userScrollAt < 750) return;
+      const viewHeight = scroller.clientHeight;
+      const target = Math.max(0, scrollAnchor(lineTops[active] ?? 0, lineHeights[active] ?? 0, viewHeight));
+      const next = reduced ? target : chase(scrollSpring, target, dt);
+      if (Math.abs(next - scroller.scrollTop) < 0.5) return;
+      writingScroll = true;
+      scroller.scrollTop = next;
+      writingScroll = false;
+    };
+    const tick2 = (now) => {
+      if (!running || !feed?.visible) {
+        running = false;
+        return;
+      }
+      const dt = lastFrame === 0 ? 0.016 : Math.min(0.05, (now - lastFrame) / 1e3);
+      lastFrame = now;
+      const stalled = !feed.playing || now - clockAt > 450;
+      const position = stalled ? feed.positionMs : clockPos + (now - clockAt);
+      paint(position, dt, false);
+      frame = requestAnimationFrame(tick2);
+    };
+    const start3 = () => {
+      if (running) return;
+      running = true;
+      lastFrame = 0;
+      frame = requestAnimationFrame(tick2);
+    };
+    const stop = () => {
+      running = false;
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
     };
     return {
       element: root,
       update(state) {
+        feed = state;
         root.hidden = !state.visible;
-        if (!state.visible) return;
+        if (!state.visible) {
+          stop();
+          return;
+        }
         const nextSignature = `${state.trackUri}|${state.status}|${state.page.sync}|${state.page.lines.length}|${state.page.lines[0]?.startMs ?? ""}|${state.page.provider}`;
         note.textContent = statusCopy(state);
         note.hidden = note.textContent.length === 0;
@@ -1876,13 +2127,64 @@
         if (nextSignature !== signature) {
           signature = nextSignature;
           rebuild(state);
+          scrollSpring = createSpring(0, 1.1, 1);
         }
-        paintActive(state);
+        if (state.positionMs !== reported) {
+          reported = state.positionMs;
+          clockPos = state.positionMs;
+          clockAt = performance.now();
+        }
+        const animate = !state.reducedMotion && (state.page.sync === "line" || state.page.sync === "word");
+        if (animate) start3();
+        else {
+          stop();
+          paint(state.positionMs, 0, true);
+        }
       },
       destroy() {
+        stop();
         root.remove();
       }
     };
+  }
+  function wordView(element, startMs, endMs, dot) {
+    return {
+      element,
+      startMs,
+      endMs,
+      scale: createSpring(dot ? 0.75 : 0.95, dot ? 0.7 : 0.88, dot ? 0.6 : 0.64),
+      lift: createSpring(0, 1.45, 0.4),
+      glow: createSpring(0, 1.18, 0.56),
+      dot
+    };
+  }
+  function poseRow(row, positionMs, dt, reduced, live) {
+    if (row.lineFill) writeFill(row.element, lineFill(progressAt(positionMs, row.line.startMs, row.line.endMs)));
+    for (const word of row.words) {
+      const amount = progressAt(positionMs, word.startMs, word.endMs);
+      if (word.dot) {
+        const pose = dotPose(amount);
+        const scale = live && !reduced ? chase(word.scale, pose.scale, dt) : pose.scale;
+        word.element.style.setProperty("--scale", scale.toFixed(3));
+        word.element.style.setProperty("--dot-opacity", pose.opacity.toFixed(3));
+      } else {
+        const pose = wordPose(amount);
+        const scale = live && !reduced ? chase(word.scale, pose.scale, dt) : pose.scale;
+        const lift = live && !reduced ? chase(word.lift, pose.lift, dt) : pose.lift;
+        const glow = live && !reduced ? chase(word.glow, pose.glow, dt) : pose.glow;
+        writeFill(word.element, pose.fill);
+        word.element.style.setProperty("--scale", scale.toFixed(3));
+        word.element.style.setProperty("--lift", `${(lift * 18).toFixed(2)}px`);
+        word.element.style.setProperty("--glow", `${(4 + 8 * glow).toFixed(1)}px`);
+      }
+    }
+  }
+  function chase(spring, goal, dt) {
+    spring.g = goal;
+    return dt <= 0 ? goal : stepSpring(spring, dt);
+  }
+  function writeFill(element, percent) {
+    element.style.setProperty("--fill", `${percent.toFixed(2)}%`);
   }
   function statusCopy(state) {
     if (state.status === "loading") return "Loading lyrics\u2026";
@@ -2370,6 +2672,7 @@
           status: lyricFeed?.status ?? "idle",
           page: lyricFeed?.page ?? { sync: "none", lines: [], provider: "" },
           positionMs: lyricFeed?.positionMs ?? 0,
+          playing: lyricFeed?.playing === true,
           reducedMotion: lyricFeed?.reducedMotion === true,
           trackUri: lyricFeed?.trackUri ?? ""
         });
@@ -3551,6 +3854,7 @@
           status: lyricFeed?.status ?? "idle",
           page: lyricFeed?.page ?? { sync: "none", lines: [], provider: "" },
           positionMs: lyricFeed?.positionMs ?? 0,
+          playing: lyricFeed?.playing === true,
           reducedMotion: lyricFeed?.reducedMotion === true,
           trackUri: lyricFeed?.trackUri ?? ""
         });
@@ -4874,35 +5178,80 @@ html[data-study-theme] #study-mode-cluster {
 .study-mode-lyric-line {
   display: block;
   width: 100%;
-  margin: 0;
-  padding: 0.12em 0;
+  margin: 0.08em 0;
+  padding: 0.08em 0.15em;
   border: 0;
   background: transparent;
   color: var(--study-text, #fff);
-  font: inherit;
-  font-size: clamp(1.45rem, 3vw, 2.55rem);
+  font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", sans-serif;
+  font-size: clamp(1.7rem, 3.6vw, 3.15rem);
   font-weight: 800;
-  line-height: 1.16;
-  letter-spacing: -0.03em;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
   text-align: left;
-  opacity: 0.34;
+  opacity: 0.42;
+  filter: blur(var(--line-blur, 0px));
+  transform: translateZ(0);
 }
 .study-mode-lyric-line.is-sung {
-  opacity: 0.52;
+  opacity: 0.58;
 }
 .study-mode-lyric-line.is-active {
   opacity: 1;
-  font-size: clamp(1.7rem, 3.5vw, 3rem);
+  filter: none;
+  font-size: clamp(1.95rem, 4vw, 3.5rem);
+}
+.study-mode-lyric-line.is-static {
+  filter: none;
+  opacity: 0.92;
+  font-size: clamp(1.35rem, 2.4vw, 2rem);
+}
+.study-mode-lyric-line.is-background {
+  font-size: 0.62em;
+  margin-left: 1.1em;
+  opacity: 0.72;
+}
+.study-mode-lyric-line.is-opposite {
+  text-align: right;
+}
+.study-mode-lyric-line.is-line-fill,
+.study-mode-lyric-word {
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.92) var(--fill, -20%),
+    rgba(255, 255, 255, 0.42) calc(var(--fill, -20%) + 20%)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.study-mode-lyric-line.is-static,
+.study-mode-lyric-line.is-static.is-line-fill {
+  background-image: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: var(--study-text, #fff);
 }
 .study-mode-lyric-word {
-  opacity: 0.38;
+  display: inline-block;
+  white-space: pre;
+  transform: translate3d(0, var(--lift, 0px), 0) scale(var(--scale, 0.95));
+  filter: drop-shadow(0 0 var(--glow, 0px) rgba(255, 255, 255, 0.85));
+  will-change: transform;
 }
-.study-mode-lyric-line.is-active .study-mode-lyric-word.is-sung,
-.study-mode-lyric-line.is-active .study-mode-lyric-word.is-active {
-  opacity: 1;
+.study-mode-lyric-line.is-dots {
+  filter: none;
+  letter-spacing: 0.35em;
 }
-.study-mode-lyric-word.is-active {
-  text-shadow: 0 0 16px color-mix(in srgb, var(--study-text, #fff) 55%, transparent);
+.study-mode-lyric-dot {
+  display: inline-block;
+  width: 0.42em;
+  height: 0.42em;
+  margin: 0 0.18em;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, var(--dot-opacity, 0.35));
+  transform: scale(var(--scale, 0.75));
+  vertical-align: middle;
 }
 .study-mode-lyrics-note,
 .study-mode-lyrics-credit {
@@ -4925,15 +5274,31 @@ html[data-study-theme] #study-mode-cluster {
   height: auto;
   justify-content: flex-start;
   border-radius: 0;
-  background: transparent;
-  font-size: calc(18px * var(--study-timer-scale, 1));
+  background-color: transparent;
+  font-size: calc(20px * var(--study-timer-scale, 1));
   font-weight: 800;
 }
 #study-mode-widget .study-mode-lyric-line.is-active {
   font-size: calc(22px * var(--study-timer-scale, 1));
 }
 #study-mode-widget .study-mode-lyric-line:hover {
-  background: transparent;
+  background-color: transparent;
+}
+#study-mode-widget .study-mode-lyric-line.is-line-fill,
+#study-mode-widget .study-mode-lyric-word {
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.92) var(--fill, -20%),
+    rgba(255, 255, 255, 0.42) calc(var(--fill, -20%) + 20%)
+  );
+  background-color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+#study-mode-widget .study-mode-lyric-line.is-static {
+  background-image: none;
+  color: var(--study-text, #fff);
 }
 #study-mode-widget.is-lyrics .study-mode-clock {
   font-size: calc(28px * var(--study-timer-scale, 1));
@@ -5129,10 +5494,13 @@ html[data-study-theme] #study-mode-cluster {
       }) && settings.widgetExpanded;
       if (settings.showLyrics && (focusOpen || widgetOpen)) lyricLoader.ensure(trackUri);
       let positionMs = 0;
+      let playing = false;
       try {
         positionMs = Spicetify?.Player?.getProgress?.() ?? 0;
+        playing = Spicetify?.Player?.isPlaying?.() === true;
       } catch {
         positionMs = 0;
+        playing = false;
       }
       const lyricFeed = {
         show: settings.showLyrics,
@@ -5140,6 +5508,7 @@ html[data-study-theme] #study-mode-cluster {
         status: lyricLoader.status(),
         page: lyricLoader.page(),
         positionMs,
+        playing,
         reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
         trackUri: lyricLoader.uri()
       };

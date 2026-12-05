@@ -778,35 +778,80 @@ html[data-study-theme] #study-mode-cluster {
 .study-mode-lyric-line {
   display: block;
   width: 100%;
-  margin: 0;
-  padding: 0.12em 0;
+  margin: 0.08em 0;
+  padding: 0.08em 0.15em;
   border: 0;
   background: transparent;
   color: var(--study-text, #fff);
-  font: inherit;
-  font-size: clamp(1.45rem, 3vw, 2.55rem);
+  font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", sans-serif;
+  font-size: clamp(1.7rem, 3.6vw, 3.15rem);
   font-weight: 800;
-  line-height: 1.16;
-  letter-spacing: -0.03em;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
   text-align: left;
-  opacity: 0.34;
+  opacity: 0.42;
+  filter: blur(var(--line-blur, 0px));
+  transform: translateZ(0);
 }
 .study-mode-lyric-line.is-sung {
-  opacity: 0.52;
+  opacity: 0.58;
 }
 .study-mode-lyric-line.is-active {
   opacity: 1;
-  font-size: clamp(1.7rem, 3.5vw, 3rem);
+  filter: none;
+  font-size: clamp(1.95rem, 4vw, 3.5rem);
+}
+.study-mode-lyric-line.is-static {
+  filter: none;
+  opacity: 0.92;
+  font-size: clamp(1.35rem, 2.4vw, 2rem);
+}
+.study-mode-lyric-line.is-background {
+  font-size: 0.62em;
+  margin-left: 1.1em;
+  opacity: 0.72;
+}
+.study-mode-lyric-line.is-opposite {
+  text-align: right;
+}
+.study-mode-lyric-line.is-line-fill,
+.study-mode-lyric-word {
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.92) var(--fill, -20%),
+    rgba(255, 255, 255, 0.42) calc(var(--fill, -20%) + 20%)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.study-mode-lyric-line.is-static,
+.study-mode-lyric-line.is-static.is-line-fill {
+  background-image: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: var(--study-text, #fff);
 }
 .study-mode-lyric-word {
-  opacity: 0.38;
+  display: inline-block;
+  white-space: pre;
+  transform: translate3d(0, var(--lift, 0px), 0) scale(var(--scale, 0.95));
+  filter: drop-shadow(0 0 var(--glow, 0px) rgba(255, 255, 255, 0.85));
+  will-change: transform;
 }
-.study-mode-lyric-line.is-active .study-mode-lyric-word.is-sung,
-.study-mode-lyric-line.is-active .study-mode-lyric-word.is-active {
-  opacity: 1;
+.study-mode-lyric-line.is-dots {
+  filter: none;
+  letter-spacing: 0.35em;
 }
-.study-mode-lyric-word.is-active {
-  text-shadow: 0 0 16px color-mix(in srgb, var(--study-text, #fff) 55%, transparent);
+.study-mode-lyric-dot {
+  display: inline-block;
+  width: 0.42em;
+  height: 0.42em;
+  margin: 0 0.18em;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, var(--dot-opacity, 0.35));
+  transform: scale(var(--scale, 0.75));
+  vertical-align: middle;
 }
 .study-mode-lyrics-note,
 .study-mode-lyrics-credit {
@@ -829,15 +874,31 @@ html[data-study-theme] #study-mode-cluster {
   height: auto;
   justify-content: flex-start;
   border-radius: 0;
-  background: transparent;
-  font-size: calc(18px * var(--study-timer-scale, 1));
+  background-color: transparent;
+  font-size: calc(20px * var(--study-timer-scale, 1));
   font-weight: 800;
 }
 #study-mode-widget .study-mode-lyric-line.is-active {
   font-size: calc(22px * var(--study-timer-scale, 1));
 }
 #study-mode-widget .study-mode-lyric-line:hover {
-  background: transparent;
+  background-color: transparent;
+}
+#study-mode-widget .study-mode-lyric-line.is-line-fill,
+#study-mode-widget .study-mode-lyric-word {
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.92) var(--fill, -20%),
+    rgba(255, 255, 255, 0.42) calc(var(--fill, -20%) + 20%)
+  );
+  background-color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+#study-mode-widget .study-mode-lyric-line.is-static {
+  background-image: none;
+  color: var(--study-text, #fff);
 }
 #study-mode-widget.is-lyrics .study-mode-clock {
   font-size: calc(28px * var(--study-timer-scale, 1));
