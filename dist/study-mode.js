@@ -226,7 +226,7 @@
       blobs: backgroundBlobs(input.trackKey, input.colors),
       animate,
       durationSec,
-      scrim: glass ? Math.round((0.24 - amount * 0.1) * 100) / 100 : Math.round((0.8 - amount * 0.22) * 100) / 100,
+      scrim: glass ? Math.round((0.3 - amount * 0.12) * 100) / 100 : Math.round((0.8 - amount * 0.22) * 100) / 100,
       artOpacity: input.enabled ? Math.round((glass ? 0.9 + amount * 0.08 : 0.22 + amount * 0.48) * 100) / 100 : 0,
       blurPx: glass ? Math.round(8 - amount * 6) : Math.round(40 + amount * 28),
       crossfadeMs: input.reducedMotion ? 0 : 900,
@@ -271,19 +271,21 @@
   var DRAG_THRESHOLD_PX = 4;
   var COLLAPSED_NATURAL = 68;
   var EXPANDED_NATURAL = { width: 300, height: 420 };
+  var EXPANDED_LYRICS_NATURAL = { width: 320, height: 520 };
   function clampUnit(value) {
     if (!Number.isFinite(value)) return 0;
     return Math.min(1, Math.max(0, value));
   }
-  function widgetSize(expanded, scale) {
+  function widgetSize(expanded, scale, lyricsOpen = false) {
     const safe = Number.isFinite(scale) ? scale : 1;
     if (!expanded) {
       const chip = Math.round(COLLAPSED_NATURAL * Math.min(1.25, Math.max(0.85, safe)));
       return { width: chip, height: chip };
     }
+    const natural = lyricsOpen ? EXPANDED_LYRICS_NATURAL : EXPANDED_NATURAL;
     return {
-      width: Math.round(EXPANDED_NATURAL.width * safe),
-      height: Math.round(EXPANDED_NATURAL.height * safe)
+      width: Math.round(natural.width * safe),
+      height: Math.round(natural.height * safe)
     };
   }
   function blockProgress(remaining, duration) {
@@ -937,12 +939,14 @@
         finishIfDue();
       },
       updateSettings(input) {
+        const prevActiveUri = state.phase === "focus" ? settings.focusPlaylistUri : settings.breakPlaylistUri;
         settings = sanitizeSettings({ ...settings, ...input && typeof input === "object" ? input : {} });
         config = toTimerConfig(settings);
         state = withConfig(state, config);
         saveSettings(deps.store, settings);
         persistTimer();
-        if (state.status === "running" || state.status === "paused") {
+        const nextActiveUri = state.phase === "focus" ? settings.focusPlaylistUri : settings.breakPlaylistUri;
+        if (state.status === "running" && prevActiveUri !== nextActiveUri) {
           enqueue(() => applyPlayback(state.phase));
         }
         return settings;
@@ -1710,6 +1714,10 @@
     return {
       update(input) {
         const look = backgroundLook(input);
+        const nextSignature = `${input.enabled}|${input.visible}|${input.trackKey}|${input.colors.join(",")}|${input.coverUrl ?? ""}|${look.style}|${look.animate}|${look.durationSec}|${look.scrim}|${look.artOpacity}|${look.blurPx}|${look.blobOpacity}|${look.crossfadeMs}`;
+        if (nextSignature === signature) return;
+        signature = nextSignature;
+        root.dataset.signature = nextSignature;
         root.hidden = !input.enabled;
         root.classList.toggle("is-moving", look.animate);
         root.classList.toggle("is-glass", look.style === "glass");
@@ -1724,8 +1732,6 @@
         }, () => cover, (next) => {
           cover = next;
         });
-        signature = `${input.trackKey}|${input.colors.join(",")}|${input.coverUrl ?? ""}|${look.animate}|${look.scrim}`;
-        root.dataset.signature = signature;
       },
       destroy() {
         root.remove();
@@ -2003,6 +2009,10 @@
       lineHeights = rows.map((row) => row.element.offsetHeight);
       measuredFor = -2;
     };
+    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
+      if (rows.length > 0) measure();
+    }) : null;
+    resizeObserver?.observe(scroller);
     const rebuild = (state) => {
       scroller.replaceChildren();
       const staged = stageLines(state.page);
@@ -2143,6 +2153,7 @@
       },
       destroy() {
         stop();
+        resizeObserver?.disconnect();
         root.remove();
       }
     };
@@ -2272,6 +2283,9 @@
     const repeat = iconButton(doc, "Repeat", ICONS.repeat, () => port.repeat());
     const like = iconButton(doc, "Save to Liked Songs", ICONS.heart, () => port.like());
     controls.append(shuffle, previous, play, next, repeat, like);
+    setIcon(play, "play", ICONS.play);
+    setIcon(repeat, "off", ICONS.repeat);
+    setIcon(like, "unliked", ICONS.heart);
     const times = doc.createElement("div");
     times.className = "study-mode-times";
     const elapsed = doc.createElement("span");
@@ -2283,13 +2297,19 @@
     seek.setAttribute("aria-label", "Song position");
     seek.setAttribute("aria-valuemin", "0");
     const seekFill = doc.createElement("span");
-    seek.append(seekFill);
+    seekFill.className = "study-mode-seek-fill";
+    const seekThumb = doc.createElement("span");
+    seekThumb.className = "study-mode-seek-thumb";
+    seekThumb.setAttribute("aria-hidden", "true");
+    seekFill.style.transform = "scaleX(0)";
+    seekThumb.style.left = "0%";
+    seek.append(seekFill, seekThumb);
     times.append(elapsed, seek, total);
     const volumeRow = doc.createElement("label");
     volumeRow.className = "study-mode-volume";
     const volumeIcon = doc.createElement("span");
     volumeIcon.className = "study-mode-icon";
-    volumeIcon.innerHTML = ICONS.volume;
+    setIcon(volumeIcon, "volume", ICONS.volume);
     volumeIcon.setAttribute("aria-hidden", "true");
     const volume = doc.createElement("input");
     volume.type = "range";
@@ -2304,7 +2324,8 @@
     let unwatch = null;
     const paintSeek = (ratio, positionMs, durationMs) => {
       const safe = Math.min(1, Math.max(0, ratio));
-      seekFill.style.width = `${Math.round(safe * 100)}%`;
+      seekFill.style.transform = `scaleX(${safe.toFixed(4)})`;
+      seekThumb.style.left = `${(safe * 100).toFixed(2)}%`;
       seek.setAttribute("aria-valuemax", String(Math.round(durationMs)));
       seek.setAttribute("aria-valuenow", String(Math.round(positionMs)));
       seek.setAttribute("aria-valuetext", `${formatTrackTime(positionMs)} of ${formatTrackTime(durationMs)}`);
@@ -2323,19 +2344,19 @@
         cover.removeAttribute("src");
         cover.hidden = true;
       }
-      play.innerHTML = state.playing ? ICONS.pause : ICONS.play;
+      setIcon(play, state.playing ? "pause" : "play", state.playing ? ICONS.pause : ICONS.play);
       play.setAttribute("aria-label", state.playing ? "Pause music" : "Play music");
       play.title = state.playing ? "Pause music" : "Play music";
       setPressed(shuffle, state.shuffle, state.canShuffle);
       shuffle.setAttribute("aria-label", state.shuffle ? "Shuffle on" : "Shuffle off");
       setPressed(repeat, state.repeat !== "off", state.canRepeat);
-      repeat.innerHTML = state.repeat === "track" ? ICONS.repeatOne : ICONS.repeat;
+      setIcon(repeat, state.repeat, state.repeat === "track" ? ICONS.repeatOne : ICONS.repeat);
       repeat.setAttribute(
         "aria-label",
         state.repeat === "track" ? "Repeat track" : state.repeat === "context" ? "Repeat context" : "Repeat off"
       );
       setPressed(like, state.liked === true, state.canLike);
-      like.innerHTML = state.liked ? ICONS.heartFilled : ICONS.heart;
+      setIcon(like, state.liked ? "liked" : "unliked", state.liked ? ICONS.heartFilled : ICONS.heart);
       like.setAttribute("aria-label", state.liked ? "Remove from Liked Songs" : "Save to Liked Songs");
       setEnabled(previous, state.canSkip);
       setEnabled(play, true);
@@ -2345,7 +2366,8 @@
       if (!seeking) paintSeek(seekRatio(state.positionMs, state.durationMs), state.positionMs, state.durationMs);
       if (doc.activeElement !== volume) volume.value = String(state.volume);
       volume.disabled = !state.canVolume;
-      volumeIcon.innerHTML = state.volume <= 1e-3 ? ICONS.volumeMuted : ICONS.volume;
+      const muted = state.volume <= 1e-3;
+      setIcon(volumeIcon, muted ? "muted" : "volume", muted ? ICONS.volumeMuted : ICONS.volume);
     };
     const ratioFrom = (clientX) => {
       const rect = seek.getBoundingClientRect();
@@ -2356,6 +2378,7 @@
       event.preventDefault();
       event.stopPropagation();
       seeking = true;
+      seek.classList.toggle("is-seeking", seeking);
       seek.setPointerCapture(event.pointerId);
       const ratio = ratioFrom(event.clientX);
       paintSeek(ratio, positionFromRatio(ratio, snapshot.durationMs), snapshot.durationMs);
@@ -2368,6 +2391,7 @@
     const finishSeek = (event) => {
       if (!seeking || event.pointerId === void 0) return;
       seeking = false;
+      seek.classList.toggle("is-seeking", seeking);
       port.seek(positionFromRatio(ratioFrom(event.clientX), snapshot.durationMs));
     };
     seek.addEventListener("pointerup", finishSeek);
@@ -2419,6 +2443,11 @@
       }
     };
   }
+  function setIcon(target, key, svg2) {
+    if (target.dataset.icon === key) return;
+    target.dataset.icon = key;
+    target.innerHTML = svg2;
+  }
   function setPressed(button3, pressed, enabled) {
     button3.setAttribute("aria-pressed", pressed ? "true" : "false");
     setEnabled(button3, enabled);
@@ -2443,6 +2472,35 @@
 
   // src/ui/widget.ts
   var RING_C = 2 * Math.PI * 15;
+  var RESIZE_GRIP = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M11 1 1 11M11 5 5 11M11 9 9 11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
+  function clampToViewport(size, vp) {
+    return {
+      width: Math.min(size.width, Math.max(COLLAPSED_NATURAL, vp.width - WIDGET_MARGIN * 2)),
+      height: Math.min(size.height, Math.max(COLLAPSED_NATURAL, vp.height - WIDGET_MARGIN * 2))
+    };
+  }
+  function scalePercent(scale) {
+    return `${Math.round(scale * 100)}%`;
+  }
+  function capturePointer(element, pointerId) {
+    try {
+      element.setPointerCapture?.(pointerId);
+    } catch {
+    }
+  }
+  function releasePointer(element, pointerId) {
+    try {
+      if (element.hasPointerCapture?.(pointerId)) element.releasePointerCapture(pointerId);
+    } catch {
+    }
+  }
+  function afterTwoFrames(done) {
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      return;
+    }
+    setTimeout(done, 0);
+  }
   function mountStudyWidget(doc, handlers, music) {
     const widget = doc.createElement("div");
     widget.id = "study-mode-widget";
@@ -2455,6 +2513,7 @@
     chip.type = "button";
     chip.className = "study-mode-chip";
     chip.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight");
+    chip.setAttribute("aria-expanded", "false");
     const ring = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
     ring.setAttribute("viewBox", "0 0 36 36");
     ring.setAttribute("class", "study-mode-ring");
@@ -2480,6 +2539,7 @@
     const phase = doc.createElement("span");
     phase.className = "study-mode-phase";
     const collapse = iconButton2(doc, "Collapse to an icon", ICONS.collapse, () => handlers.onExpanded(false));
+    collapse.setAttribute("aria-expanded", "false");
     handle.append(phase, collapse);
     const clock = doc.createElement("p");
     clock.className = "study-mode-clock";
@@ -2490,6 +2550,7 @@
     meter.setAttribute("aria-valuemax", "100");
     meter.setAttribute("aria-label", "Block progress");
     const meterFill = doc.createElement("span");
+    meterFill.style.transform = "scaleX(0)";
     meter.append(meterFill);
     const actions = doc.createElement("div");
     actions.className = "study-mode-actions";
@@ -2502,10 +2563,11 @@
     recording.hidden = true;
     recording.textContent = "REC";
     toggle.append(toggleIcon, recording);
+    const skip2 = iconButton2(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
     const lyricsButton = iconButton2(doc, "Show lyrics", ICONS.lyrics, handlers.onLyrics);
     actions.append(
       toggle,
-      iconButton2(doc, "Skip to the next block", ICONS.skip, handlers.onSkip),
+      skip2,
       iconButton2(doc, "Reset the timer", ICONS.reset, handlers.onReset),
       lyricsButton,
       iconButton2(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen),
@@ -2537,12 +2599,17 @@
     resize.setAttribute("aria-valuemin", String(TIMER_SCALE_MIN));
     resize.setAttribute("aria-valuemax", String(TIMER_SCALE_MAX));
     resize.setAttribute("aria-valuenow", "1");
+    resize.setAttribute("aria-valuetext", scalePercent(1));
+    resize.innerHTML = RESIZE_GRIP;
     card.append(handle, clock, meter, actions, player.element, lyrics.element, quick, resize);
     widget.append(chip, card);
     doc.body.append(widget);
     let expanded = false;
     let applied = 1;
     let dragging = false;
+    let resizing = false;
+    let lyricsActive = false;
+    let nudgeToken = 0;
     let suppressClick = false;
     let currentPoint = { x: 12, y: 12 };
     let currentSize = widgetSize(false, 1);
@@ -2552,21 +2619,46 @@
       const win = doc.defaultView;
       return { width: win?.innerWidth ?? doc.documentElement.clientWidth, height: win?.innerHeight ?? doc.documentElement.clientHeight };
     };
+    const lastBox = { x: Number.NaN, y: Number.NaN, width: Number.NaN, height: Number.NaN };
     const applyBox = (point, size) => {
       currentPoint = point;
       currentSize = size;
-      widget.style.left = `${Math.round(point.x)}px`;
-      widget.style.top = `${Math.round(point.y)}px`;
+      const rx = Math.round(point.x);
+      const ry = Math.round(point.y);
+      if (rx === lastBox.x && ry === lastBox.y && size.width === lastBox.width && size.height === lastBox.height) return;
+      lastBox.x = rx;
+      lastBox.y = ry;
+      lastBox.width = size.width;
+      lastBox.height = size.height;
+      widget.style.left = "0px";
+      widget.style.top = "0px";
+      widget.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
       widget.style.width = `${size.width}px`;
       widget.style.height = `${size.height}px`;
     };
+    let lastOrigin = "";
+    const applyOrigin = () => {
+      const origin = `${currentAnchor.y >= 0.5 ? "bottom" : "top"} ${currentAnchor.x >= 0.5 ? "right" : "left"}`;
+      if (origin === lastOrigin) return;
+      lastOrigin = origin;
+      widget.style.setProperty("--widget-origin", origin);
+    };
+    applyOrigin();
+    const applyScale = (scale) => {
+      applied = scale;
+      widget.style.setProperty("--study-timer-scale", String(scale));
+      resize.setAttribute("aria-valuenow", String(scale));
+      resize.setAttribute("aria-valuetext", scalePercent(scale));
+    };
+    const boxFor = (vp) => clampToViewport(widgetSize(expanded, applied, lyricsActive), vp);
     const beginDrag = (event, from) => {
       if (event.button !== 0) return;
       const target = event.target instanceof Element ? event.target : null;
       if (from !== chip && target?.closest("button, .study-mode-resize")) return;
+      if (resizing || dragState) return;
       dragging = true;
       dragState = { pointer: event.pointerId, origin: { ...currentPoint }, startX: event.clientX, startY: event.clientY, moved: false };
-      from.setPointerCapture(event.pointerId);
+      capturePointer(from, event.pointerId);
     };
     const moveDrag = (event) => {
       if (!dragState || event.pointerId !== dragState.pointer) return;
@@ -2589,6 +2681,7 @@
         suppressClick = false;
       }, 0);
       currentAnchor = anchorFromPoint(currentPoint, viewOf(), currentSize);
+      applyOrigin();
       handlers.onMove(currentAnchor);
     };
     chip.addEventListener("pointerdown", (event) => beginDrag(event, chip));
@@ -2616,28 +2709,54 @@
       const next = nudgePoint(currentPoint, event.key, viewOf(), currentSize, event.shiftKey);
       if (!next) return;
       event.preventDefault();
+      widget.classList.add("is-nudging");
+      nudgeToken += 1;
+      const token = nudgeToken;
       applyBox(next, currentSize);
       currentAnchor = anchorFromPoint(next, viewOf(), currentSize);
+      applyOrigin();
       handlers.onMove(currentAnchor);
+      afterTwoFrames(() => {
+        if (token === nudgeToken) widget.classList.remove("is-nudging");
+      });
     });
     resize.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
+      if (resizing || dragging) return;
       event.preventDefault();
       event.stopPropagation();
+      resizing = true;
+      widget.classList.add("is-dragging");
+      const pointerId = event.pointerId;
+      capturePointer(resize, pointerId);
       const startX = event.clientX;
       const startScale = applied;
-      const move = (pointer) => {
-        applied = scaleFromDrag({ startScale, deltaX: pointer.clientX - startX });
-        widget.style.setProperty("--study-timer-scale", String(applied));
-        resize.setAttribute("aria-valuenow", String(applied));
+      const paint = (scale) => {
+        applyScale(scale);
+        const vp = viewOf();
+        const nextSize = boxFor(vp);
+        applyBox(pointFromAnchor(currentAnchor, vp, nextSize), nextSize);
       };
-      const up = (pointer) => {
-        handlers.onResize(scaleFromDrag({ startScale, deltaX: pointer.clientX - startX }));
+      const move = (pointer) => {
+        if (pointer.pointerId !== pointerId) return;
+        paint(scaleFromDrag({ startScale, deltaX: pointer.clientX - startX }));
+      };
+      const finish = (pointer, commit) => {
+        if (pointer.pointerId !== pointerId) return;
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", cancel);
+        releasePointer(resize, pointerId);
+        resizing = false;
+        widget.classList.remove("is-dragging");
+        paint(commit ? scaleFromDrag({ startScale, deltaX: pointer.clientX - startX }) : startScale);
+        if (commit) handlers.onResize(applied);
       };
+      const up = (pointer) => finish(pointer, true);
+      const cancel = (pointer) => finish(pointer, false);
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cancel);
     });
     resize.addEventListener("keydown", (event) => {
       const step = event.shiftKey ? 0.1 : 0.05;
@@ -2645,13 +2764,16 @@
       if (event.key === "ArrowRight" || event.key === "ArrowUp") next = clampTimerScale(applied + step);
       if (event.key === "ArrowLeft" || event.key === "ArrowDown") next = clampTimerScale(applied - step);
       if (event.key === "Home") next = 1;
+      if (event.key === "End") next = TIMER_SCALE_MAX;
       if (next == null) return;
       event.preventDefault();
       handlers.onResize(next);
     });
     const onResizeWindow = () => {
-      if (dragging) return;
-      applyBox(pointFromAnchor(currentAnchor, viewOf(), currentSize), currentSize);
+      if (dragging || resizing) return;
+      const vp = viewOf();
+      const size = boxFor(vp);
+      applyBox(pointFromAnchor(currentAnchor, vp, size), size);
     };
     doc.defaultView?.addEventListener("resize", onResizeWindow);
     return {
@@ -2663,6 +2785,7 @@
         player.update(show && frame.expanded);
         const lyricFeed = frame.lyrics;
         const lyricsOn = show && frame.expanded && lyricFeed?.show === true;
+        lyricsActive = lyricsOn;
         widget.classList.toggle("is-lyrics", lyricsOn);
         lyricsButton.setAttribute("aria-pressed", lyricFeed?.show === true ? "true" : "false");
         lyricsButton.setAttribute("aria-label", lyricFeed?.show === true ? "Hide lyrics" : "Show lyrics");
@@ -2678,34 +2801,39 @@
         });
         widget.hidden = !show;
         widget.dataset.expanded = frame.expanded ? "true" : "false";
-        widget.setAttribute("aria-expanded", frame.expanded ? "true" : "false");
+        chip.setAttribute("aria-expanded", frame.expanded ? "true" : "false");
+        collapse.setAttribute("aria-expanded", frame.expanded ? "true" : "false");
         chip.hidden = frame.expanded;
         card.hidden = !frame.expanded;
         const vp = viewOf();
-        applied = resolveTimerScale({
-          mode: frame.mode,
-          customScale: frame.scale,
-          containerWidth: Math.max(320, vp.width * 0.42),
-          containerHeight: Math.max(240, vp.height * 0.42),
-          naturalWidth: EXPANDED_NATURAL.width,
-          naturalHeight: EXPANDED_NATURAL.height
-        });
-        const size = widgetSize(frame.expanded, applied);
-        widget.style.setProperty("--study-timer-scale", String(applied));
-        resize.setAttribute("aria-valuenow", String(applied));
-        if (!dragging) {
+        if (!resizing) {
+          applyScale(
+            resolveTimerScale({
+              mode: frame.mode,
+              customScale: frame.scale,
+              containerWidth: Math.max(320, vp.width * 0.42),
+              containerHeight: Math.max(240, vp.height * 0.42),
+              naturalWidth: EXPANDED_NATURAL.width,
+              naturalHeight: EXPANDED_NATURAL.height
+            })
+          );
+        }
+        if (!dragging && !resizing) {
+          const size = clampToViewport(widgetSize(frame.expanded, applied, lyricsOn), vp);
           currentAnchor = frame.anchor;
+          applyOrigin();
           applyBox(pointFromAnchor(frame.anchor, vp, size), size);
         }
         const elapsed = Number.isFinite(frame.progress) ? Math.min(1, Math.max(0, frame.progress)) : 0;
         value.style.strokeDasharray = String(RING_C);
         value.style.strokeDashoffset = String(ringDashOffset(elapsed, RING_C));
         chipTime.textContent = frame.view.timeLabel;
+        chipTime.classList.toggle("is-long", frame.view.timeLabel.length >= 7);
         chip.setAttribute("aria-label", `Expand Study Mode. ${frame.view.tooltip}. Arrow keys move this icon.`);
         clock.textContent = frame.view.timeLabel;
         phase.textContent = frame.view.phaseLabel;
         meter.setAttribute("aria-valuenow", String(Math.round(elapsed * 100)));
-        meterFill.style.width = `${Math.round(elapsed * 100)}%`;
+        meterFill.style.transform = `scaleX(${elapsed.toFixed(4)})`;
         const isRecording = frame.recording;
         chipRec.hidden = !isRecording;
         recording.hidden = !isRecording;
@@ -2716,6 +2844,7 @@
         }
         toggle.setAttribute("aria-label", frame.view.tooltip);
         toggle.title = frame.view.tooltip;
+        skip2.disabled = frame.view.status === "idle";
         for (const choice of Array.from(quick.querySelectorAll("button"))) {
           choice.setAttribute("aria-pressed", choice.dataset.size === frame.mode ? "true" : "false");
         }
@@ -3611,6 +3740,8 @@
     toggle.append(icon, phase, readout, recording);
     const skip2 = iconButton3(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
     const reset2 = iconButton3(doc, "Reset the timer", ICONS.reset, handlers.onReset);
+    skip2.classList.add("study-mode-secondary");
+    reset2.classList.add("study-mode-secondary");
     const settings = iconButton3(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen);
     const focus = iconButton3(doc, "Open focus timer", ICONS.expand, handlers.onFocus);
     cluster.append(toggle, skip2, reset2, settings, focus);
@@ -3618,6 +3749,10 @@
     let observed = null;
     let currentHost = null;
     const place = (show) => {
+      if (show && currentHost !== null && currentHost.isConnected && cluster.parentElement === currentHost) {
+        cluster.hidden = false;
+        return;
+      }
       const found = findPlayerBarHost(doc);
       const action = clusterPlacement({
         show,
@@ -3687,6 +3822,8 @@
         }
         toggle.setAttribute("aria-label", view.tooltip);
         toggle.title = view.tooltip;
+        skip2.disabled = view.status === "idle";
+        reset2.disabled = view.status === "idle";
       },
       destroy() {
         observer?.disconnect();
@@ -3754,6 +3891,7 @@
   }
 
   // src/ui/focus-screen.ts
+  var FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
   function mountFocusScreen(doc, handlers, music) {
     const screen = doc.createElement("div");
     screen.id = "study-mode-focus";
@@ -3771,16 +3909,21 @@
     clock.className = "study-mode-clock";
     const actions = doc.createElement("div");
     actions.className = "study-mode-actions";
-    const toggle = actionButton(doc, handlers.onToggle, "Start");
-    const skip2 = actionButton(doc, handlers.onSkip, "Skip");
-    const reset2 = actionButton(doc, handlers.onReset, "Reset");
-    const lyricsButton = actionButton(doc, handlers.onLyrics, "Lyrics");
+    const toggle = iconButton4(doc, handlers.onToggle, ICONS.play, "Start");
+    toggle.dataset.icon = "start";
+    const skip2 = iconButton4(doc, handlers.onSkip, ICONS.skip, "Skip");
+    const reset2 = iconButton4(doc, handlers.onReset, ICONS.reset, "Reset");
+    const lyricsButton = iconButton4(doc, handlers.onLyrics, ICONS.lyrics, "Lyrics");
     lyricsButton.setAttribute("aria-pressed", "false");
-    const fullscreen = actionButton(doc, () => void toggleDocumentFullscreen(screen), "Full screen");
+    const fullscreen = iconButton4(doc, () => void toggleDocumentFullscreen(screen), ICONS.expand, "Full screen");
+    fullscreen.dataset.icon = "expand";
     fullscreen.setAttribute("aria-label", "Toggle document full screen");
     const exit = actionButton(doc, () => close(), "Exit");
     exit.setAttribute("aria-label", "Exit focus timer");
-    actions.append(toggle, skip2, reset2, lyricsButton, fullscreen, exit);
+    actions.append(toggle, skip2, reset2);
+    const top = doc.createElement("div");
+    top.className = "study-mode-focus-top";
+    top.append(lyricsButton, fullscreen, exit);
     const card = doc.createElement("div");
     card.className = "study-mode-timer-card";
     card.append(recording, phase, clock, actions);
@@ -3792,18 +3935,46 @@
     const stage = doc.createElement("div");
     stage.className = "study-mode-stage";
     stage.append(main, lyrics.element);
-    screen.append(stage);
+    screen.append(top, stage);
     doc.body.append(screen);
     const background = mountDynamicBackground(screen);
     let open = false;
     let previousFocus = null;
     const onKey = (event) => {
-      if (!open || event.key !== "Escape") return;
-      event.preventDefault();
-      close();
+      if (!open) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(screen.querySelectorAll(FOCUSABLE)).filter(
+        (element) => element.closest("[hidden]") === null
+      );
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+        return;
+      }
+      const active = doc.activeElement;
+      const outside = !screen.contains(active);
+      if (event.shiftKey && (active === first || outside)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || outside)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     const onFullscreenChange = () => {
-      fullscreen.textContent = doc.fullscreenElement === screen ? "Exit full screen" : "Full screen";
+      const isFullscreen = doc.fullscreenElement === screen;
+      const icon = isFullscreen ? "collapse" : "expand";
+      if (fullscreen.dataset.icon !== icon) {
+        fullscreen.dataset.icon = icon;
+        setIcon2(fullscreen, ICONS[icon]);
+      }
+      setLabel(fullscreen, isFullscreen ? "Exit full screen" : "Full screen");
     };
     doc.addEventListener("keydown", onKey);
     doc.addEventListener("fullscreenchange", onFullscreenChange);
@@ -3864,16 +4035,13 @@
         screen.setAttribute("aria-label", isRecording ? "Focus timer, recording" : "Focus timer");
         phase.textContent = view.phaseLabel;
         clock.textContent = view.timeLabel;
-        toggle.textContent = view.primaryLabel;
         toggle.setAttribute("aria-label", view.tooltip);
-        const icon = view.primaryAction === "pause" ? ICONS.pause : ICONS.play;
         if (toggle.dataset.icon !== view.primaryAction) {
           toggle.dataset.icon = view.primaryAction;
-          const mark = doc.createElement("span");
-          mark.className = "study-mode-icon";
-          mark.innerHTML = icon;
-          toggle.replaceChildren(mark, doc.createTextNode(` ${view.primaryLabel}`));
+          setIcon2(toggle, view.primaryAction === "pause" ? ICONS.pause : ICONS.play);
         }
+        setLabel(toggle, view.primaryLabel);
+        skip2.disabled = view.status === "idle";
       },
       isOpen: () => open,
       destroy() {
@@ -3897,6 +4065,25 @@
     });
     return element;
   }
+  function iconButton4(doc, onClick, icon, label) {
+    const element = actionButton(doc, onClick, "");
+    const mark = doc.createElement("span");
+    mark.className = "study-mode-icon";
+    mark.innerHTML = icon;
+    const text2 = doc.createElement("span");
+    text2.className = "study-mode-label";
+    text2.textContent = label;
+    element.append(mark, text2);
+    return element;
+  }
+  function setIcon2(button3, icon) {
+    const mark = button3.querySelector(".study-mode-icon");
+    if (mark) mark.innerHTML = icon;
+  }
+  function setLabel(button3, label) {
+    const text2 = button3.querySelector(".study-mode-label");
+    if (text2 && text2.textContent !== label) text2.textContent = label;
+  }
   async function toggleDocumentFullscreen(screen) {
     try {
       if (document.fullscreenElement === screen) await document.exitFullscreen();
@@ -3908,16 +4095,39 @@
   }
 
   // src/ui/panel.ts
+  var CHECK_FIELDS = [
+    "autoStartNext",
+    "volumeDipEnabled",
+    "desktopNotifications",
+    "chime",
+    "adaptiveColors",
+    "dynamicBackground",
+    "showLyrics",
+    "timelapseEnabled",
+    "timelapseOverlayTime",
+    "timelapseOverlayDate",
+    "timelapseOverlayBlocks"
+  ];
+  var SELECT_FIELDS = ["backgroundStyle", "backgroundMotion", "timerPlacement", "floatingScope"];
+  var SELECT_PARSERS = {
+    backgroundStyle: parseBackgroundStyle,
+    backgroundMotion: parseBackgroundMotion,
+    timerPlacement: parseTimerPlacement,
+    floatingScope: parseFloatingScope
+  };
+  var RANGE_FIELDS = ["volumeDipRatio", "backgroundIntensity", "timerScale"];
   function createPanel(deps) {
     let root = null;
     let weekSignature = "";
     let background = null;
     let backgroundHost = null;
+    let wasConnected = false;
     const open = () => {
       if (!Spicetify?.PopupModal) {
         Spicetify?.showNotification?.("Study Mode is still loading.");
         return;
       }
+      if (wasConnected) deps.stopCameraPreview();
       root = renderPanel(deps.getView(), {
         ...deps,
         onSaved() {
@@ -3927,6 +4137,7 @@
       weekSignature = "";
       syncBackground(root);
       Spicetify.PopupModal.display({ title: "Study Mode", content: root, isLarge: true });
+      wasConnected = true;
       void deps.loadPlaylists().then((playlists) => {
         if (!root?.isConnected) return;
         fillPlaylists(root, "focusPlaylistUri", playlists);
@@ -3945,7 +4156,14 @@
     return {
       open,
       update(view) {
-        if (!root?.isConnected) return;
+        if (!root?.isConnected) {
+          if (wasConnected) {
+            wasConnected = false;
+            deps.stopCameraPreview();
+          }
+          return;
+        }
+        wasConnected = true;
         paintLive(root, view, deps);
         syncBackground(root);
         const signature = view.week.map((day) => `${day.date}:${day.focusMs}`).join("|");
@@ -3975,11 +4193,12 @@
     stats.innerHTML = `
     <h2>This week</h2>
     <p><strong data-live="today"></strong> focused today \xB7 <strong data-live="streak"></strong> day streak \xB7 <span data-live="count"></span> saved</p>
-    <div class="study-mode-chart" data-chart role="img" aria-label="Focus time over the last 7 days"></div>
+    <div class="study-mode-chart" data-chart role="list" aria-label="Focus time over the last 7 days"></div>
     <div class="study-mode-exports">
       <button type="button" data-action="csv">Export CSV</button>
       <button type="button" data-action="json">Export JSON</button>
       <button type="button" data-action="clear">Clear history</button>
+      <span class="study-mode-confirm-row" data-confirm="clear" hidden><button type="button" class="study-mode-danger" data-action="confirm-clear">Confirm delete</button><button type="button" data-action="cancel-clear">Cancel</button></span>
     </div>
     <p class="study-mode-note">Stats stay in local storage on this device. Nothing is uploaded.</p>
   `;
@@ -3987,89 +4206,100 @@
     const form = document.createElement("form");
     form.innerHTML = `
     <h2>Settings</h2>
-    <div class="study-mode-grid">
-      ${numberField("focusMinutes", "Focus minutes", 1, 180)}
-      ${numberField("shortBreakMinutes", "Break minutes", 1, 60)}
-      ${numberField("longBreakMinutes", "Long break minutes", 1, 120)}
-      ${numberField("cyclesBeforeLongBreak", "Focus blocks before a long break", 1, 12)}
-    </div>
-    ${playlistFields("focusPlaylistUri", "Focus playlist")}
-    ${playlistFields("breakPlaylistUri", "Break playlist")}
-    <label class="study-mode-check"><input data-field="autoStartNext" type="checkbox"> Auto-start the next block</label>
-    <label class="study-mode-check"><input data-field="volumeDipEnabled" type="checkbox"> Dip the volume when playlists switch</label>
-    <label>Dip level <span data-live="dip"></span>
-      <input data-field="volumeDipRatio" type="range" min="0.1" max="0.8" step="0.05">
-    </label>
-    <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
-    <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
-    <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
-    <label class="study-mode-check"><input data-field="dynamicBackground" type="checkbox"> Song-reactive background</label>
-    <label class="study-mode-check"><input data-field="showLyrics" type="checkbox"> Show lyrics on the focus screen and widget</label>
-    <label>Background strength <span data-live="bg-strength"></span>
-      <input data-field="backgroundIntensity" type="range" min="20" max="100" step="5" aria-label="Background strength">
-    </label>
-    <label>Background style
-      <select data-field="backgroundStyle">
-        <option value="glass">Glass (cover visible)</option>
-        <option value="blur">Blur</option>
-      </select>
-    </label>
-    <label>Background motion
-      <select data-field="backgroundMotion">
-        <option value="off">Still</option>
-        <option value="calm">Calm</option>
-        <option value="flow">Flow</option>
-      </select>
-    </label>
-    <label>Timer placement
-      <select data-field="timerPlacement">
-        <option value="floating">Floating widget</option>
-        <option value="player-bar">Player bar</option>
-      </select>
-    </label>
-    <label>Show floating widget
-      <select data-field="floatingScope">
-        <option value="lyrics">On the lyrics view</option>
-        <option value="window">Everywhere</option>
-      </select>
-    </label>
-    <label>Timer size
-      <select data-field="timerSizeMode">
-        <option value="compact">Compact</option>
-        <option value="normal">Normal</option>
-        <option value="large">Large</option>
-        <option value="custom">Custom</option>
-        <option value="fit">Fit to container</option>
-      </select>
-    </label>
-    <label>Custom scale <span data-live="scale"></span>
-      <input data-field="timerScale" type="range" min="0.7" max="2.4" step="0.05" aria-label="Timer scale">
-    </label>
-    <div class="study-mode-actions">
-      <button type="button" data-action="focus-screen">Open focus screen</button>
-    </div>
-    <h2>Timelapse</h2>
-    <p class="study-mode-note">Off unless you turn it on. Frames stay in memory on this computer and are never uploaded. The camera closes whenever a focus block is not running.</p>
-    <label class="study-mode-check"><input data-field="timelapseEnabled" type="checkbox"> Record a webcam timelapse during focus</label>
-    <div class="study-mode-grid">
-      ${numberField("timelapseIntervalSec", "Seconds between frames", 2, 120)}
-      ${numberField("timelapseFps", "Video frames per second", 1, 30)}
-      ${numberField("timelapseTargetSec", "Target length in seconds (0 keeps every frame)", 0, 180)}
-    </div>
-    <label class="study-mode-check"><input data-field="timelapseOverlayTime" type="checkbox"> Stamp focus time on each frame</label>
-    <label class="study-mode-check"><input data-field="timelapseOverlayDate" type="checkbox"> Stamp the date</label>
-    <label class="study-mode-check"><input data-field="timelapseOverlayBlocks" type="checkbox"> Stamp the block number</label>
-    <div class="study-mode-actions">
-      <button type="button" data-action="test-camera">Test camera</button>
-      <button type="button" data-action="stop-camera">Stop preview</button>
-      <button type="button" data-action="save-timelapse">Save timelapse</button>
-    </div>
-    <video data-camera-preview playsinline muted autoplay hidden></video>
-    <p class="study-mode-note" data-live="camera"></p>
+    <fieldset class="study-mode-group">
+      <legend class="study-mode-group-title">Durations &amp; Playlists</legend>
+      <div class="study-mode-grid">
+        ${numberField("focusMinutes", "Focus minutes", 1, 180)}
+        ${numberField("shortBreakMinutes", "Break minutes", 1, 60)}
+        ${numberField("longBreakMinutes", "Long break minutes", 1, 120)}
+        ${numberField("cyclesBeforeLongBreak", "Focus blocks before a long break", 1, 12)}
+      </div>
+      ${playlistFields("focusPlaylistUri", "Focus playlist")}
+      ${playlistFields("breakPlaylistUri", "Break playlist")}
+    </fieldset>
+    <fieldset class="study-mode-group">
+      <legend class="study-mode-group-title">Playback &amp; Alerts</legend>
+      <label class="study-mode-check"><input data-field="autoStartNext" type="checkbox"> Auto-start the next block</label>
+      <label class="study-mode-check"><input data-field="volumeDipEnabled" type="checkbox"> Dip the volume when playlists switch</label>
+      <label>Dip level <span data-live="dip"></span>
+        <input data-field="volumeDipRatio" type="range" min="0.1" max="0.8" step="0.05">
+      </label>
+      <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
+      <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
+    </fieldset>
+    <fieldset class="study-mode-group">
+      <legend class="study-mode-group-title">Appearance &amp; Placement</legend>
+      <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
+      <label class="study-mode-check"><input data-field="dynamicBackground" type="checkbox"> Song-reactive background</label>
+      <label class="study-mode-check"><input data-field="showLyrics" type="checkbox"> Show lyrics on the focus screen and widget</label>
+      <label>Background strength <span data-live="bg-strength"></span>
+        <input data-field="backgroundIntensity" type="range" min="20" max="100" step="5" aria-label="Background strength">
+      </label>
+      <label>Background style
+        <select data-field="backgroundStyle">
+          <option value="glass">Glass (cover visible)</option>
+          <option value="blur">Blur</option>
+        </select>
+      </label>
+      <label>Background motion
+        <select data-field="backgroundMotion">
+          <option value="off">Still</option>
+          <option value="calm">Calm</option>
+          <option value="flow">Flow</option>
+        </select>
+      </label>
+      <label>Timer placement
+        <select data-field="timerPlacement">
+          <option value="floating">Floating widget</option>
+          <option value="player-bar">Player bar</option>
+        </select>
+      </label>
+      <label>Show floating widget
+        <select data-field="floatingScope">
+          <option value="lyrics">On the lyrics view</option>
+          <option value="window">Everywhere</option>
+        </select>
+      </label>
+      <label>Timer size
+        <select data-field="timerSizeMode">
+          <option value="compact">Compact</option>
+          <option value="normal">Normal</option>
+          <option value="large">Large</option>
+          <option value="custom">Custom</option>
+          <option value="fit">Fit to container</option>
+        </select>
+      </label>
+      <label>Custom scale <span data-live="scale"></span>
+        <input data-field="timerScale" type="range" min="0.7" max="2.4" step="0.05" aria-label="Timer scale">
+      </label>
+      <div class="study-mode-actions">
+        <button type="button" data-action="focus-screen">Open focus screen</button>
+      </div>
+    </fieldset>
+    <fieldset class="study-mode-group">
+      <legend class="study-mode-group-title">Webcam Timelapse</legend>
+      <p class="study-mode-note">Off unless you turn it on. Frames stay in memory on this computer and are never uploaded. The camera closes whenever a focus block is not running.</p>
+      <label class="study-mode-check"><input data-field="timelapseEnabled" type="checkbox"> Record a webcam timelapse during focus</label>
+      <div class="study-mode-grid">
+        ${numberField("timelapseIntervalSec", "Seconds between frames", 2, 120)}
+        ${numberField("timelapseFps", "Video frames per second", 1, 30)}
+        ${numberField("timelapseTargetSec", "Target length in seconds (0 keeps every frame)", 0, 180)}
+      </div>
+      <label class="study-mode-check"><input data-field="timelapseOverlayTime" type="checkbox"> Stamp focus time on each frame</label>
+      <label class="study-mode-check"><input data-field="timelapseOverlayDate" type="checkbox"> Stamp the date</label>
+      <label class="study-mode-check"><input data-field="timelapseOverlayBlocks" type="checkbox"> Stamp the block number</label>
+      <div class="study-mode-actions">
+        <button type="button" data-action="test-camera">Test camera</button>
+        <button type="button" data-action="stop-camera" hidden>Stop preview</button>
+        <button type="button" data-action="save-timelapse">Save timelapse</button>
+      </div>
+      <video data-camera-preview playsinline muted autoplay hidden></video>
+      <p class="study-mode-note" data-live="camera" role="status" aria-live="polite"></p>
+    </fieldset>
     <div class="study-mode-actions">
       <button type="submit" class="study-mode-primary">Save settings</button>
     </div>
-    <p class="study-mode-error" data-live="error"></p>
+    <p class="study-mode-error" data-live="error" role="status" aria-live="polite"></p>
   `;
     root.append(form);
     fillSettings(root, view.settings);
@@ -4084,11 +4314,55 @@
     stats.querySelector("[data-action='json']")?.addEventListener("click", () => {
       downloadText("study-mode-sessions.json", deps.exportJson(), "application/json");
     });
-    stats.querySelector("[data-action='clear']")?.addEventListener("click", () => {
-      if (window.confirm("Delete all saved focus sessions on this device?")) deps.clearSessions();
+    const clearButton = stats.querySelector("[data-action='clear']");
+    const confirmRow = stats.querySelector("[data-confirm='clear']");
+    const confirmButton = stats.querySelector("[data-action='confirm-clear']");
+    const showClearConfirm = (confirming) => {
+      if (!(clearButton instanceof HTMLElement) || !(confirmRow instanceof HTMLElement)) return;
+      clearButton.hidden = confirming;
+      confirmRow.hidden = !confirming;
+      if (confirming) {
+        if (confirmButton instanceof HTMLElement) confirmButton.focus();
+      } else {
+        clearButton.focus();
+      }
+    };
+    clearButton?.addEventListener("click", () => showClearConfirm(true));
+    stats.querySelector("[data-action='cancel-clear']")?.addEventListener("click", () => showClearConfirm(false));
+    confirmButton?.addEventListener("click", () => {
+      deps.clearSessions();
+      showClearConfirm(false);
     });
-    const ratio = form.querySelector("[data-field='volumeDipRatio']");
+    const syncDependencies = () => {
+      syncControlDependencies(root, deps.getView().settings, deps.timelapseStatus(), previewShowing(root));
+    };
+    for (const name of CHECK_FIELDS) {
+      field(form, name)?.addEventListener("change", () => {
+        deps.save({ [name]: readChecked(root, name) });
+        syncDependencies();
+      });
+    }
+    for (const name of SELECT_FIELDS) {
+      field(form, name)?.addEventListener("change", () => {
+        deps.save({ [name]: SELECT_PARSERS[name](readValue(root, name)) });
+        syncDependencies();
+      });
+    }
+    const ratio = field(form, "volumeDipRatio");
     ratio?.addEventListener("input", () => paintDip(root));
+    ratio?.addEventListener("change", () => deps.save({ volumeDipRatio: readNumber2(root, "volumeDipRatio") }));
+    const strength = field(form, "backgroundIntensity");
+    strength?.addEventListener("input", () => paintStrength(root));
+    strength?.addEventListener("change", () => deps.save({ backgroundIntensity: readNumber2(root, "backgroundIntensity") }));
+    form.addEventListener("input", (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLInputElement) || target.type !== "number" && target.type !== "text") return;
+      const status = root.querySelector("[data-live='error']");
+      if (status?.classList.contains("study-mode-saved")) {
+        status.textContent = "";
+        status.classList.remove("study-mode-saved");
+      }
+    });
     form.querySelector("[data-action='test-camera']")?.addEventListener("click", () => {
       const video = root.querySelector("[data-camera-preview]");
       const message = root.querySelector("[data-live='camera']");
@@ -4103,6 +4377,7 @@
         if (message) {
           message.textContent = result.ok ? "Live preview. Stop preview when you are done. This does not record." : `${result.error.title}. ${result.error.body}`;
         }
+        syncDependencies();
       });
     });
     form.querySelector("[data-action='stop-camera']")?.addEventListener("click", () => {
@@ -4111,6 +4386,9 @@
       if (video instanceof HTMLVideoElement) video.hidden = true;
       const message = root.querySelector("[data-live='camera']");
       if (message) message.textContent = "Preview stopped. The camera is closed.";
+      syncDependencies();
+      const test = form.querySelector("[data-action='test-camera']");
+      if (test instanceof HTMLElement) test.focus();
     });
     form.querySelector("[data-action='save-timelapse']")?.addEventListener("click", () => {
       const message = root.querySelector("[data-live='camera']");
@@ -4125,14 +4403,10 @@
     form.querySelector("[data-field='timerScale']")?.addEventListener("input", () => {
       deps.setTimerSize("custom", clampTimerScale(readNumber2(root, "timerScale")));
     });
-    form.querySelector("[data-action='focus-screen']")?.addEventListener("click", () => deps.openFocus());
-    form.querySelector("[data-field='dynamicBackground']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-    form.querySelector("[data-field='backgroundMotion']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-    form.querySelector("[data-field='backgroundStyle']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-    form.querySelector("[data-field='showLyrics']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-    form.querySelector("[data-field='backgroundIntensity']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-    form.querySelector("[data-field='timerPlacement']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-    form.querySelector("[data-field='floatingScope']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+    form.querySelector("[data-action='focus-screen']")?.addEventListener("click", () => {
+      Spicetify?.PopupModal?.hide?.();
+      deps.openFocus();
+    });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const error = root.querySelector("[data-live='error']");
@@ -4155,9 +4429,10 @@
       const select = root.querySelector(`[data-field='${name}-select']`);
       select?.addEventListener("change", () => {
         const input = field(root, name);
-        if (select instanceof HTMLSelectElement && input instanceof HTMLInputElement && select.value) {
-          input.value = select.value;
-        }
+        if (!(select instanceof HTMLSelectElement) || !(input instanceof HTMLInputElement) || !select.value) return;
+        input.value = select.value;
+        const uri = normalizePlaylistUri(select.value);
+        if (uri) deps.save({ [name]: uri });
       });
     }
     return root;
@@ -4172,63 +4447,95 @@
       naturalHeight: TIMER_NATURAL_SIZE.panel.height
     });
     root.style.setProperty("--study-timer-scale", String(scale));
-    for (const name of ["timerPlacement", "floatingScope", "backgroundStyle", "backgroundMotion"]) {
-      const select = field(root, name);
-      if (select instanceof HTMLSelectElement && document.activeElement !== select) {
-        select.value = view.settings[name];
+    for (const name of CHECK_FIELDS) {
+      const control = field(root, name);
+      if (control instanceof HTMLInputElement && document.activeElement !== control) {
+        control.checked = view.settings[name];
       }
     }
-    const sizeSelect = field(root, "timerSizeMode");
-    if (sizeSelect instanceof HTMLSelectElement && document.activeElement !== sizeSelect) {
-      sizeSelect.value = view.settings.timerSizeMode;
+    for (const name of [...SELECT_FIELDS, "timerSizeMode"]) {
+      const control = field(root, name);
+      if (control instanceof HTMLSelectElement && document.activeElement !== control) {
+        control.value = view.settings[name];
+      }
     }
-    const sizeSlider = field(root, "timerScale");
-    if (sizeSlider instanceof HTMLInputElement && document.activeElement !== sizeSlider) {
-      sizeSlider.value = String(view.settings.timerScale);
+    for (const name of RANGE_FIELDS) {
+      const control = field(root, name);
+      if (control instanceof HTMLInputElement && document.activeElement !== control) {
+        control.value = String(view.settings[name]);
+      }
     }
     setText(root, "scale", `${Math.round(view.settings.timerScale * 100)}%`);
-    const strength = field(root, "backgroundIntensity");
-    if (strength instanceof HTMLInputElement && document.activeElement !== strength) {
-      strength.value = String(view.settings.backgroundIntensity);
-    }
-    const motion = field(root, "backgroundMotion");
-    if (motion instanceof HTMLSelectElement && document.activeElement !== motion) {
-      motion.value = view.settings.backgroundMotion;
-    }
-    setText(root, "bg-strength", `${view.settings.backgroundIntensity}%`);
-    const lyricsToggle = field(root, "showLyrics");
-    if (lyricsToggle instanceof HTMLInputElement && document.activeElement !== lyricsToggle) {
-      lyricsToggle.checked = view.settings.showLyrics;
-    }
     setText(root, "phase", view.timer.phaseLabel);
     setText(root, "clock", view.timer.timeLabel);
     setText(root, "today", view.todayLabel);
     setText(root, "streak", String(view.streak));
     setText(root, "count", `${view.sessionCount} session${view.sessionCount === 1 ? "" : "s"}`);
     const toggle = root.querySelector("[data-action='toggle']");
-    if (toggle) toggle.textContent = view.timer.primaryLabel;
+    if (toggle && toggle.textContent !== view.timer.primaryLabel) toggle.textContent = view.timer.primaryLabel;
+    const skip2 = root.querySelector("[data-action='skip']");
+    if (skip2 instanceof HTMLButtonElement) skip2.disabled = view.timer.status === "idle";
     const status = deps.timelapseStatus();
-    const camera = root.querySelector("[data-live='camera']");
-    const previewOpen = root.querySelector("[data-camera-preview]");
-    const showingPreview = previewOpen instanceof HTMLVideoElement && previewOpen.srcObject != null;
-    if (camera && !showingPreview) {
-      camera.textContent = status.error ? `${status.error.title}. ${status.error.body}` : timelapseStatusText({
-        enabled: view.settings.timelapseEnabled,
-        recording: status.recording,
-        frames: status.frames,
-        full: status.full,
-        ready: status.ready,
-        errorTitle: null
-      });
+    const showingPreview = previewShowing(root);
+    if (!showingPreview) {
+      setText(
+        root,
+        "camera",
+        status.error ? `${status.error.title}. ${status.error.body}` : timelapseStatusText({
+          enabled: view.settings.timelapseEnabled,
+          recording: status.recording,
+          frames: status.frames,
+          full: status.full,
+          ready: status.ready,
+          errorTitle: null
+        })
+      );
     }
+    syncControlDependencies(root, view.settings, status, showingPreview);
     paintDip(root);
+    paintStrength(root);
+  }
+  function previewShowing(root) {
+    const video = root.querySelector("[data-camera-preview]");
+    return video instanceof HTMLVideoElement && video.srcObject != null;
+  }
+  function syncControlDependencies(root, settings, status, showingPreview) {
+    setDisabled(root, "volumeDipRatio", !settings.volumeDipEnabled);
+    for (const name of ["backgroundIntensity", "backgroundStyle", "backgroundMotion"]) {
+      setDisabled(root, name, !settings.dynamicBackground);
+    }
+    setDisabled(root, "floatingScope", settings.timerPlacement === "player-bar");
+    for (const name of [
+      "timelapseIntervalSec",
+      "timelapseFps",
+      "timelapseTargetSec",
+      "timelapseOverlayTime",
+      "timelapseOverlayDate",
+      "timelapseOverlayBlocks"
+    ]) {
+      setDisabled(root, name, !settings.timelapseEnabled);
+    }
+    const stop = root.querySelector("[data-action='stop-camera']");
+    if (stop instanceof HTMLElement) stop.hidden = !showingPreview;
+    const save = root.querySelector("[data-action='save-timelapse']");
+    if (save instanceof HTMLButtonElement) save.disabled = !status.ready && status.frames < 2;
+  }
+  function setDisabled(root, name, disabled) {
+    const control = field(root, name);
+    if (!(control instanceof HTMLInputElement) && !(control instanceof HTMLSelectElement)) return;
+    if (control.disabled !== disabled) control.disabled = disabled;
+    const label = control.closest("label");
+    if (!label) return;
+    if (disabled) label.dataset.disabled = "true";
+    else label.removeAttribute("data-disabled");
   }
   function paintDip(root) {
     const input = field(root, "volumeDipRatio");
-    const label = root.querySelector("[data-live='dip']");
-    if (input instanceof HTMLInputElement && label) {
-      label.textContent = `${Math.round(Number(input.value) * 100)}%`;
-    }
+    if (input instanceof HTMLInputElement) setText(root, "dip", `${Math.round(Number(input.value) * 100)}%`);
+  }
+  function paintStrength(root) {
+    const input = field(root, "backgroundIntensity");
+    if (input instanceof HTMLInputElement) setText(root, "bg-strength", `${input.value}%`);
   }
   function paintChart(host, week) {
     host.replaceChildren();
@@ -4236,6 +4543,11 @@
     for (const day of week) {
       const column = document.createElement("div");
       column.className = "study-mode-col";
+      column.setAttribute("role", "listitem");
+      column.setAttribute("aria-label", `${day.label} (${day.date}): ${formatDuration(day.focusMs)}`);
+      const value = document.createElement("span");
+      value.className = "study-mode-bar-value";
+      value.textContent = day.focusMs > 0 ? formatDuration(day.focusMs) : "";
       const track = document.createElement("div");
       track.className = "study-mode-bar-track";
       const bar = document.createElement("div");
@@ -4245,7 +4557,7 @@
       track.append(bar);
       const label = document.createElement("span");
       label.textContent = day.label;
-      column.append(track, label);
+      column.append(value, track, label);
       host.append(column);
     }
   }
@@ -4279,6 +4591,7 @@
     setValue(root, "floatingScope", settings.floatingScope);
     setValue(root, "timerScale", String(settings.timerScale));
     paintDip(root);
+    paintStrength(root);
   }
   function fillPlaylists(root, name, playlists) {
     const select = root.querySelector(`[data-field='${name}-select']`);
@@ -4303,10 +4616,6 @@
       select.append(custom);
     }
     select.value = currentValue && Array.from(select.options).some((option) => option.value === currentValue) ? currentValue : "";
-  }
-  function collectPartial(root) {
-    const collected = collectSettings(root);
-    return collected.ok ? collected.value : {};
   }
   function collectSettings(root) {
     const focusPlaylistUri = readPlaylist2(root, "focusPlaylistUri");
@@ -4375,7 +4684,7 @@
   }
   function setText(root, name, text2) {
     const node = root.querySelector(`[data-live='${name}']`);
-    if (node) node.textContent = text2;
+    if (node && node.textContent !== text2) node.textContent = text2;
   }
   function setValue(root, name, value) {
     const input = field(root, name);
@@ -4390,15 +4699,42 @@
   }
   function playlistFields(name, label) {
     return `
-    <label>${label}
-      <select data-field="${name}-select"></select>
-      <input data-field="${name}" type="text" placeholder="spotify:playlist:\u2026 or https://open.spotify.com/playlist/\u2026" spellcheck="false">
-    </label>
+    <div class="study-mode-field-group">
+      <label for="study-mode-${name}-select">${label}</label>
+      <select id="study-mode-${name}-select" data-field="${name}-select"></select>
+      <input data-field="${name}" type="text" aria-label="${label} URI or link" placeholder="spotify:playlist:\u2026 or https://open.spotify.com/playlist/\u2026" spellcheck="false">
+    </div>
   `;
   }
 
   // src/ui/styles.ts
   var CSS = `
+#study-mode-cluster,
+#study-mode-panel,
+#study-mode-widget,
+#study-mode-focus {
+  --study-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --study-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+#study-mode-cluster button,
+#study-mode-panel button,
+#study-mode-widget button,
+#study-mode-focus button {
+  transition: transform 140ms var(--study-ease-out), background-color 150ms ease, color 150ms ease, opacity 150ms ease;
+}
+#study-mode-cluster button:active:not(:disabled),
+#study-mode-panel button:active:not(:disabled),
+#study-mode-widget button:active:not(:disabled),
+#study-mode-focus button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+#study-mode-cluster button svg,
+#study-mode-panel button svg,
+#study-mode-widget button svg,
+#study-mode-focus button svg {
+  pointer-events: none;
+}
+
 #study-mode-cluster {
   display: inline-flex;
   align-items: center;
@@ -4428,13 +4764,33 @@
   cursor: pointer;
   font: inherit;
 }
-#study-mode-cluster button:hover {
-  color: var(--study-text, var(--spice-text, #fff));
-  background: rgba(255, 255, 255, 0.08);
+@media (hover: hover) and (pointer: fine) {
+  #study-mode-cluster button:hover:where(:not(:disabled)) {
+    color: var(--study-text, var(--spice-text, #fff));
+    background: color-mix(in srgb, var(--study-text, var(--spice-text, #fff)) 8%, transparent);
+  }
 }
 #study-mode-cluster button:focus-visible {
   outline: 2px solid var(--study-accent, var(--spice-button, #1ed760));
   outline-offset: 1px;
+}
+#study-mode-cluster button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+#study-mode-cluster button.study-mode-secondary {
+  max-width: calc(40px * var(--study-timer-scale, 1));
+  transition: max-width 160ms var(--study-ease-out), min-width 160ms var(--study-ease-out), opacity 140ms ease, padding 160ms var(--study-ease-out), margin 160ms var(--study-ease-out), transform 140ms var(--study-ease-out), background-color 150ms ease;
+}
+#study-mode-cluster[data-status="idle"] button.study-mode-secondary {
+  max-width: 0;
+  min-width: 0;
+  margin-left: calc(-2px * var(--study-timer-scale, 1));
+  padding: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
 }
 html[data-study-theme] #study-mode-cluster {
   background: color-mix(in srgb, var(--study-bg) 82%, transparent);
@@ -4472,10 +4828,14 @@ html[data-study-theme] #study-mode-cluster {
 
 #study-mode-panel {
   position: relative;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 20px;
+  border-radius: 16px;
+  overflow: hidden;
   color: var(--study-text, var(--spice-text, #fff));
   font-size: 14px;
   line-height: 1.4;
-  max-width: 560px;
 }
 #study-mode-panel h2 {
   margin: 22px 0 8px;
@@ -4506,6 +4866,22 @@ html[data-study-theme] #study-mode-cluster {
   color: var(--study-text, inherit);
   transition: color 0.5s ease;
 }
+#study-mode-panel fieldset.study-mode-group {
+  min-width: 0;
+  margin: 14px 0;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--study-text, var(--spice-text, #fff)) 12%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--study-bg, var(--spice-card, #121212)) 42%, transparent);
+}
+#study-mode-panel legend.study-mode-group-title {
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--study-muted, var(--spice-subtext, #b3b3b3));
+}
 #study-mode-panel .study-mode-actions,
 #study-mode-panel .study-mode-exports {
   display: flex;
@@ -4517,19 +4893,58 @@ html[data-study-theme] #study-mode-cluster {
   border: 0;
   border-radius: 999px;
   padding: 8px 14px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--spice-text, #fff);
+  background: color-mix(in srgb, var(--study-text, var(--spice-text, #fff)) 10%, transparent);
+  color: var(--study-text, var(--spice-text, #fff));
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
-#study-mode-panel button:hover {
-  background: rgba(255, 255, 255, 0.14);
+@media (hover: hover) and (pointer: fine) {
+  #study-mode-panel button:hover:where(:not(:disabled)) {
+    background: color-mix(in srgb, var(--study-text, var(--spice-text, #fff)) 18%, transparent);
+  }
 }
 #study-mode-panel .study-mode-primary {
   background: var(--study-accent, var(--spice-button, #1ed760));
   color: var(--study-on-accent, var(--spice-button-text, #000));
-  transition: background-color 0.5s ease, color 0.5s ease;
+  transition: transform 140ms var(--study-ease-out), background-color 0.5s ease, color 0.5s ease, opacity 150ms ease;
+}
+#study-mode-panel .study-mode-danger {
+  background: #e91429;
+  color: #fff;
+}
+@media (hover: hover) and (pointer: fine) {
+  #study-mode-panel .study-mode-primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--study-accent, var(--spice-button, #1ed760)) 86%, var(--study-on-accent, var(--spice-button-text, #000)));
+  }
+  #study-mode-panel .study-mode-danger:hover:not(:disabled) {
+    background: #c8101f;
+  }
+}
+#study-mode-panel button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+#study-mode-panel button[hidden],
+#study-mode-panel [data-confirm][hidden] {
+  display: none;
+}
+#study-mode-panel button:focus-visible,
+#study-mode-panel input:focus-visible,
+#study-mode-panel select:focus-visible {
+  outline: 2px solid var(--study-accent, var(--spice-button, #1ed760));
+  outline-offset: 2px;
+}
+#study-mode-panel .study-mode-confirm-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#study-mode-panel .study-mode-confirm-row[hidden] {
+  display: none;
+}
+#study-mode-panel [data-disabled="true"] {
+  opacity: 0.45;
 }
 #study-mode-panel .study-mode-grid {
   display: grid;
@@ -4541,7 +4956,7 @@ html[data-study-theme] #study-mode-cluster {
   flex-direction: column;
   gap: 6px;
   margin: 0 0 12px;
-  color: var(--spice-subtext, #b3b3b3);
+  color: var(--study-muted, var(--spice-subtext, #b3b3b3));
   font-size: 12px;
   font-weight: 600;
 }
@@ -4549,23 +4964,45 @@ html[data-study-theme] #study-mode-cluster {
   flex-direction: row;
   align-items: center;
   gap: 8px;
-  color: var(--spice-text, #fff);
+  color: var(--study-text, var(--spice-text, #fff));
   font-size: 14px;
+}
+#study-mode-panel .study-mode-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+#study-mode-panel .study-mode-field-group label {
+  margin: 0;
 }
 #study-mode-panel input[type="text"],
 #study-mode-panel input[type="number"],
 #study-mode-panel select {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid color-mix(in srgb, var(--study-text, var(--spice-text, #fff)) 18%, transparent);
   border-radius: 8px;
   padding: 8px 10px;
-  background: var(--spice-card, rgba(0, 0, 0, 0.35));
-  color: var(--spice-text, #fff);
+  background: color-mix(in srgb, var(--study-bg, var(--spice-card, #121212)) 72%, transparent);
+  color: var(--study-text, var(--spice-text, #fff));
   font: inherit;
+}
+#study-mode-panel select option {
+  background: var(--study-bg, var(--spice-card, #121212));
+  color: var(--study-text, var(--spice-text, #fff));
+}
+#study-mode-panel input:disabled,
+#study-mode-panel select:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 #study-mode-panel input[type="range"] {
   width: 100%;
+  accent-color: var(--study-accent, var(--spice-button, #1ed760));
+}
+#study-mode-panel input[type="checkbox"] {
   accent-color: var(--study-accent, var(--spice-button, #1ed760));
 }
 #study-mode-panel .study-mode-error {
@@ -4586,8 +5023,15 @@ html[data-study-theme] #study-mode-cluster {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  color: var(--spice-subtext, #b3b3b3);
+  min-width: 0;
+  color: var(--study-muted, var(--spice-subtext, #b3b3b3));
   font-size: 11px;
+}
+#study-mode-panel .study-mode-bar-value {
+  min-height: 1.2em;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--study-muted, var(--spice-subtext, #b3b3b3));
 }
 #study-mode-panel .study-mode-bar-track {
   display: flex;
@@ -4595,7 +5039,7 @@ html[data-study-theme] #study-mode-cluster {
   width: 100%;
   height: 72px;
   border-radius: 6px 6px 2px 2px;
-  background: rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--study-text, var(--spice-text, #fff)) 8%, transparent);
 }
 #study-mode-panel .study-mode-bar {
   width: 100%;
@@ -4604,10 +5048,13 @@ html[data-study-theme] #study-mode-cluster {
   transition: background-color 0.5s ease;
 }
 #study-mode-panel .study-mode-note {
-  color: var(--spice-subtext, #b3b3b3);
+  color: var(--study-muted, var(--spice-subtext, #b3b3b3));
   font-size: 12px;
 }
 @media (max-width: 520px) {
+  #study-mode-panel {
+    padding: 16px;
+  }
   #study-mode-panel .study-mode-grid {
     grid-template-columns: 1fr;
   }
@@ -4616,8 +5063,17 @@ html[data-study-theme] #study-mode-cluster {
   }
 }
 
+#study-mode-focus > :not(.study-mode-bg),
+#study-mode-panel > :not(.study-mode-bg),
+#study-mode-widget > :not(.study-mode-bg) {
+  position: relative;
+  z-index: 1;
+}
+
 #study-mode-widget {
   position: fixed;
+  left: 0;
+  top: 0;
   z-index: 55;
   box-sizing: border-box;
   overflow: hidden;
@@ -4628,14 +5084,23 @@ html[data-study-theme] #study-mode-cluster {
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
   -webkit-app-region: no-drag;
   pointer-events: auto;
-  transition: left 180ms ease, top 180ms ease, width 180ms ease, height 180ms ease, background-color 0.5s ease, color 0.5s ease;
+  will-change: transform;
+  transition: background-color 0.5s ease, color 0.5s ease;
 }
 #study-mode-widget[data-expanded="false"] {
   border-radius: 999px;
 }
-#study-mode-widget.is-dragging {
+#study-mode-widget.is-dragging,
+#study-mode-widget.is-nudging {
   transition: none;
+}
+#study-mode-widget.is-dragging,
+#study-mode-widget.is-dragging .study-mode-chip,
+#study-mode-widget.is-dragging .study-mode-handle {
   cursor: grabbing;
+}
+#study-mode-widget.is-dragging .study-mode-chip:active {
+  transform: none;
 }
 #study-mode-widget[hidden] {
   display: none;
@@ -4652,6 +5117,46 @@ html[data-study-theme] #study-mode-cluster {
 #study-mode-widget .study-mode-card[hidden] {
   display: none;
 }
+#study-mode-widget button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(32px * var(--study-timer-scale, 1));
+  min-height: calc(32px * var(--study-timer-scale, 1));
+  padding: 0 calc(8px * var(--study-timer-scale, 1));
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--study-text, #fff) 10%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: calc(12px * var(--study-timer-scale, 1));
+  font-weight: 700;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  #study-mode-widget button:hover:where(:not(:disabled)) {
+    background: color-mix(in srgb, var(--study-text, #fff) 18%, transparent);
+  }
+}
+#study-mode-widget button:focus-visible,
+#study-mode-widget .study-mode-handle:focus-visible,
+#study-mode-widget .study-mode-chip:focus-visible {
+  outline: 2px solid var(--study-accent, #1ed760);
+  outline-offset: 2px;
+}
+#study-mode-widget button[aria-pressed="true"] {
+  background: var(--study-accent, #1ed760);
+  color: var(--study-on-accent, #000);
+}
+#study-mode-widget button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+#study-mode-widget svg {
+  display: block;
+  width: calc(16px * var(--study-timer-scale, 1));
+  height: calc(16px * var(--study-timer-scale, 1));
+}
 #study-mode-widget .study-mode-chip {
   display: grid;
   place-items: center;
@@ -4662,6 +5167,13 @@ html[data-study-theme] #study-mode-cluster {
   color: inherit;
   cursor: grab;
   touch-action: none;
+  transition: opacity 180ms var(--study-ease-out), transform 180ms var(--study-ease-drawer);
+}
+@starting-style {
+  #study-mode-widget .study-mode-chip {
+    opacity: 0;
+    transform: scale(0.92);
+  }
 }
 #study-mode-widget .study-mode-ring {
   position: absolute;
@@ -4689,20 +5201,31 @@ html[data-study-theme] #study-mode-cluster {
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
 }
-#study-mode-widget .study-mode-chip .study-mode-rec {
-  position: absolute;
-  top: 4px;
-  right: 4px;
+#study-mode-widget .study-mode-chip-time.is-long {
+  font-size: 9.5px;
+  letter-spacing: -0.05em;
 }
 #study-mode-widget .study-mode-card {
   display: flex;
   flex-direction: column;
-  gap: calc(8px * var(--study-timer-scale, 1));
-  padding: calc(12px * var(--study-timer-scale, 1));
+  gap: calc(6px * var(--study-timer-scale, 1));
+  padding: calc(11px * var(--study-timer-scale, 1));
   overflow: auto;
+  transform-origin: var(--widget-origin, top right);
+  transition: opacity 180ms var(--study-ease-out), transform 180ms var(--study-ease-drawer);
+}
+@starting-style {
+  #study-mode-widget .study-mode-card {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+#study-mode-widget.is-lyrics .study-mode-card {
+  overflow: hidden;
 }
 #study-mode-widget .study-mode-handle {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -4725,6 +5248,7 @@ html[data-study-theme] #study-mode-cluster {
   letter-spacing: -0.04em;
 }
 #study-mode-widget .study-mode-meter {
+  flex: 0 0 auto;
   height: 6px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--study-text, #fff) 16%, transparent);
@@ -4733,66 +5257,58 @@ html[data-study-theme] #study-mode-cluster {
 #study-mode-widget .study-mode-meter span {
   display: block;
   height: 100%;
-  width: 0;
+  width: 100%;
   border-radius: inherit;
   background: var(--study-accent, #1ed760);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
 }
 #study-mode-widget .study-mode-actions,
 #study-mode-widget .study-mode-quick {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   gap: 6px;
 }
-#study-mode-widget button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: calc(32px * var(--study-timer-scale, 1));
-  min-height: calc(32px * var(--study-timer-scale, 1));
-  padding: 0 calc(8px * var(--study-timer-scale, 1));
-  border: 0;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  color: inherit;
-  font: inherit;
-  font-size: calc(12px * var(--study-timer-scale, 1));
-  font-weight: 700;
-  cursor: pointer;
-}
-#study-mode-widget button:hover {
-  background: rgba(255, 255, 255, 0.18);
-}
-#study-mode-widget button:focus-visible,
-#study-mode-widget .study-mode-handle:focus-visible,
-#study-mode-widget .study-mode-chip:focus-visible {
-  outline: 2px solid var(--study-accent, #1ed760);
-  outline-offset: 2px;
-}
-#study-mode-widget button[aria-pressed="true"] {
-  background: var(--study-accent, #1ed760);
-  color: var(--study-on-accent, #000);
-}
-#study-mode-widget svg {
-  display: block;
-  width: calc(16px * var(--study-timer-scale, 1));
-  height: calc(16px * var(--study-timer-scale, 1));
+#study-mode-widget .study-mode-quick {
+  padding-right: 28px;
 }
 #study-mode-widget .study-mode-resize {
-  align-self: flex-end;
-}
-.study-mode-resize {
-  width: calc(14px * var(--study-timer-scale, 1));
-  height: calc(28px * var(--study-timer-scale, 1));
-  margin-left: 2px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--study-text, #fff) 35%, transparent);
-  cursor: ew-resize;
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--study-text, #fff) 16%, transparent);
+  color: var(--study-text, #fff);
+  cursor: nwse-resize;
   touch-action: none;
+}
+#study-mode-widget .study-mode-resize svg {
+  width: 12px;
+  height: 12px;
+  opacity: 0.7;
+  pointer-events: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  #study-mode-widget .study-mode-resize:hover {
+    background: color-mix(in srgb, var(--study-text, #fff) 26%, transparent);
+  }
 }
 .study-mode-resize:focus-visible {
   outline: 2px solid var(--study-accent, #1ed760);
   outline-offset: 2px;
 }
+
 #study-mode-focus {
   position: fixed;
   z-index: 80;
@@ -4800,14 +5316,80 @@ html[data-study-theme] #study-mode-cluster {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 24px;
+  justify-content: flex-start;
+  gap: 16px;
   padding: 32px;
+  box-sizing: border-box;
+  overflow-y: auto;
   background: var(--study-bg, #0e0e0e);
   color: var(--study-text, #fff);
+  transition: opacity 200ms var(--study-ease-out), transform 200ms var(--study-ease-out);
+}
+@starting-style {
+  #study-mode-focus {
+    opacity: 0;
+    transform: scale(0.985);
+  }
 }
 #study-mode-focus[hidden] {
   display: none;
+}
+#study-mode-focus > .study-mode-bg {
+  position: fixed;
+}
+#study-mode-focus svg {
+  display: block;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+#study-mode-focus .study-mode-focus-top {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  width: min(1100px, 100%);
+}
+#study-mode-focus .study-mode-focus-top button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--study-text, #fff) 12%, transparent);
+  color: var(--study-text, #fff);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  #study-mode-focus .study-mode-focus-top button:hover:where(:not(:disabled)) {
+    background: color-mix(in srgb, var(--study-text, #fff) 20%, transparent);
+  }
+}
+#study-mode-focus .study-mode-focus-top button[aria-pressed="true"] {
+  background: var(--study-accent, #1ed760);
+  color: var(--study-on-accent, #000);
+}
+#study-mode-focus .study-mode-focus-top button:focus-visible {
+  outline: 2px solid var(--study-accent, #1ed760);
+  outline-offset: 2px;
+}
+#study-mode-focus .study-mode-focus-top button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+#study-mode-focus .study-mode-focus-top svg {
+  width: 15px;
+  height: 15px;
 }
 #study-mode-focus .study-mode-phase {
   margin: 0;
@@ -4824,6 +5406,7 @@ html[data-study-theme] #study-mode-cluster {
   line-height: 0.9;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.04em;
+  text-shadow: 0 2px 16px color-mix(in srgb, var(--study-bg, #0e0e0e) 45%, transparent);
 }
 #study-mode-focus .study-mode-actions {
   display: flex;
@@ -4832,20 +5415,26 @@ html[data-study-theme] #study-mode-cluster {
   gap: 12px;
 }
 #study-mode-focus .study-mode-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   min-width: 96px;
   min-height: 48px;
   padding: 12px 18px;
   border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  background: color-mix(in srgb, var(--study-text, #fff) 12%, transparent);
   color: var(--study-text, #fff);
   font: inherit;
   font-size: 1rem;
   font-weight: 700;
   cursor: pointer;
 }
-#study-mode-focus .study-mode-actions button:hover {
-  background: rgba(255, 255, 255, 0.2);
+@media (hover: hover) and (pointer: fine) {
+  #study-mode-focus .study-mode-actions button:hover:where(:not(:disabled)) {
+    background: color-mix(in srgb, var(--study-text, #fff) 20%, transparent);
+  }
 }
 #study-mode-focus .study-mode-actions button:focus-visible {
   outline: 3px solid var(--study-accent, #1ed760);
@@ -4854,6 +5443,10 @@ html[data-study-theme] #study-mode-cluster {
 #study-mode-focus .study-mode-actions button:first-child {
   background: var(--study-accent, #1ed760);
   color: var(--study-on-accent, #000);
+}
+#study-mode-focus .study-mode-actions button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .study-mode-rec {
   display: inline-flex;
@@ -4873,6 +5466,18 @@ html[data-study-theme] #study-mode-cluster {
   padding: 8px 14px;
   font-size: clamp(0.85rem, 2vw, 1.1rem);
 }
+#study-mode-widget .study-mode-chip .study-mode-rec {
+  position: absolute;
+  top: auto;
+  right: auto;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 1px 4px;
+  font-size: 7px;
+  line-height: 1.1;
+}
 .study-mode-rec[hidden] {
   display: none;
 }
@@ -4888,12 +5493,7 @@ html[data-study-theme] #study-mode-cluster {
 #study-mode-panel video[data-camera-preview][hidden] {
   display: none;
 }
-#study-mode-focus > :not(.study-mode-bg),
-#study-mode-panel > :not(.study-mode-bg),
-#study-mode-widget > :not(.study-mode-bg) {
-  position: relative;
-  z-index: 1;
-}
+
 .study-mode-bg {
   position: absolute;
   inset: 0;
@@ -4929,10 +5529,16 @@ html[data-study-theme] #study-mode-cluster {
   inset: 0;
   pointer-events: none;
   opacity: 0;
-  background: linear-gradient(115deg, rgba(255, 255, 255, 0.28), transparent 32%, transparent 58%, rgba(255, 255, 255, 0.1));
+  background: linear-gradient(
+    115deg,
+    color-mix(in srgb, #fff 14%, transparent),
+    transparent 32%,
+    transparent 58%,
+    color-mix(in srgb, #fff 5%, transparent)
+  );
 }
 .study-mode-bg.is-glass .study-mode-bg-sheen {
-  opacity: 0.85;
+  opacity: 0.7;
 }
 .study-mode-bg-blob {
   inset: auto;
@@ -4961,6 +5567,7 @@ html[data-study-theme] #study-mode-cluster {
   50% { transform: translate3d(8%, -6%, 0) scale(1.08); }
   100% { transform: translate3d(0, 0, 0) scale(1); }
 }
+
 #study-mode-focus .study-mode-stage {
   position: relative;
   z-index: 1;
@@ -4969,6 +5576,7 @@ html[data-study-theme] #study-mode-cluster {
   align-items: center;
   gap: 18px;
   width: min(680px, calc(100% - 48px));
+  margin: auto;
 }
 #study-mode-focus .study-mode-timer-card {
   display: flex;
@@ -4979,18 +5587,17 @@ html[data-study-theme] #study-mode-cluster {
 #study-mode-focus.is-glass .study-mode-timer-card,
 #study-mode-focus.is-glass .study-mode-player,
 #study-mode-widget.is-glass .study-mode-card {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.05) 46%, rgba(255, 255, 255, 0.08));
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--study-text, #fff) 18%, transparent), transparent 46%),
+    color-mix(in srgb, var(--study-bg, #121212) 44%, transparent);
   backdrop-filter: blur(14px) saturate(1.5);
   -webkit-backdrop-filter: blur(14px) saturate(1.5);
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px rgba(0, 0, 0, 0.22);
+  border: 1px solid color-mix(in srgb, var(--study-text, #fff) 24%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--study-text, #fff) 30%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--study-text, #fff) 8%, transparent), 0 18px 44px rgba(0, 0, 0, 0.22);
 }
 #study-mode-focus.is-glass .study-mode-timer-card {
   border-radius: 32px;
   padding: 28px 36px 22px;
-}
-#study-mode-focus .study-mode-clock {
-  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.28);
 }
 .study-mode-player {
   display: flex;
@@ -5000,7 +5607,7 @@ html[data-study-theme] #study-mode-cluster {
   box-sizing: border-box;
   padding: 12px 14px;
   border-radius: 22px;
-  background: rgba(0, 0, 0, 0.32);
+  background: color-mix(in srgb, var(--study-bg, #121212) 46%, transparent);
   color: var(--study-text, #fff);
 }
 .study-mode-player[hidden] {
@@ -5033,7 +5640,7 @@ html[data-study-theme] #study-mode-cluster {
   font-weight: 700;
 }
 .study-mode-track-artist {
-  color: var(--study-muted, rgba(255, 255, 255, 0.75));
+  color: var(--study-muted, color-mix(in srgb, var(--study-text, #fff) 75%, transparent));
   font-size: 12px;
 }
 .study-mode-transport {
@@ -5058,9 +5665,6 @@ html[data-study-theme] #study-mode-cluster {
 .study-mode-player button svg {
   width: 16px;
   height: 16px;
-}
-.study-mode-player button:hover {
-  background: rgba(255, 255, 255, 0.12);
 }
 .study-mode-player button:focus-visible {
   outline: 2px solid var(--study-accent, #1ed760);
@@ -5091,18 +5695,47 @@ html[data-study-theme] #study-mode-cluster {
   position: relative;
   height: 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
+  background: color-mix(in srgb, var(--study-text, #fff) 22%, transparent);
   cursor: pointer;
   touch-action: none;
 }
-.study-mode-seek span {
+.study-mode-seek::before {
+  content: "";
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 0;
+  inset: -9px 0;
+}
+.study-mode-seek[aria-disabled="true"] {
+  cursor: default;
+}
+.study-mode-seek-fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
   border-radius: inherit;
   background: var(--study-text, #fff);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+  pointer-events: none;
+}
+.study-mode-seek-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--study-text, #fff);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transform: translate(-50%, -50%) scale(0);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 140ms var(--study-ease-out), opacity 140ms ease;
+}
+.study-mode-seek:focus-visible .study-mode-seek-thumb,
+.study-mode-seek.is-seeking .study-mode-seek-thumb {
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 1;
 }
 .study-mode-seek:focus-visible {
   outline: 2px solid var(--study-accent, #1ed760);
@@ -5119,8 +5752,10 @@ html[data-study-theme] #study-mode-cluster {
   accent-color: var(--study-text, #fff);
 }
 #study-mode-widget .study-mode-player {
+  flex: 0 0 auto;
   width: 100%;
-  padding: 8px;
+  padding: 4px 2px;
+  gap: 6px;
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -5138,8 +5773,26 @@ html[data-study-theme] #study-mode-cluster {
   color: var(--study-accent, #1ed760);
 }
 #study-mode-widget .study-mode-player .study-mode-play {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
   background: var(--study-text, #fff);
   color: var(--study-bg, #111);
+}
+@media (hover: hover) and (pointer: fine) {
+  .study-mode-seek:hover .study-mode-seek-thumb {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+  .study-mode-player button:hover:not(:disabled),
+  #study-mode-widget .study-mode-player button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--study-text, #fff) 12%, transparent);
+  }
+  .study-mode-player .study-mode-play:hover:not(:disabled),
+  #study-mode-widget .study-mode-player .study-mode-play:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--study-text, #fff) 86%, var(--study-bg, #111));
+  }
 }
 #study-mode-widget .study-mode-cover {
   width: 36px;
@@ -5171,7 +5824,18 @@ html[data-study-theme] #study-mode-cluster {
 .study-mode-lyrics-panel[hidden] {
   display: none;
 }
+#study-mode-focus.is-glass .study-mode-lyrics-panel {
+  box-sizing: border-box;
+  padding: 16px 20px;
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--study-bg, #121212) 42%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid color-mix(in srgb, var(--study-text, #fff) 16%, transparent);
+}
 .study-mode-lyric-scroll {
+  box-sizing: border-box;
+  padding: 4px;
   overflow: auto;
   max-height: min(68vh, 720px);
 }
@@ -5193,10 +5857,38 @@ html[data-study-theme] #study-mode-cluster {
   filter: blur(var(--line-blur, 0px));
   transform: translateZ(0);
 }
+button.study-mode-lyric-line {
+  cursor: pointer;
+}
+#study-mode-widget button.study-mode-lyric-line,
+#study-mode-focus button.study-mode-lyric-line {
+  transition: opacity 150ms ease;
+}
+#study-mode-widget button.study-mode-lyric-line:active,
+#study-mode-focus button.study-mode-lyric-line:active {
+  transform: translateZ(0);
+}
+button.study-mode-lyric-line:focus-visible,
+#study-mode-widget button.study-mode-lyric-line:focus-visible {
+  outline: 2px solid var(--study-accent, #1ed760);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+@media (hover: hover) and (pointer: fine) {
+  button.study-mode-lyric-line:hover {
+    opacity: 0.85;
+  }
+}
 .study-mode-lyric-line.is-sung {
   opacity: 0.58;
 }
-.study-mode-lyric-line.is-active {
+@media (hover: hover) and (pointer: fine) {
+  button.study-mode-lyric-line.is-sung:hover {
+    opacity: 0.85;
+  }
+}
+.study-mode-lyric-line.is-active,
+button.study-mode-lyric-line.is-active:hover {
   opacity: 1;
   filter: none;
   font-size: clamp(1.95rem, 4vw, 3.5rem);
@@ -5218,8 +5910,8 @@ html[data-study-theme] #study-mode-cluster {
 .study-mode-lyric-word {
   background-image: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0.92) var(--fill, -20%),
-    rgba(255, 255, 255, 0.42) calc(var(--fill, -20%) + 20%)
+    color-mix(in srgb, var(--study-text, #fff) 94%, transparent) var(--fill, -20%),
+    color-mix(in srgb, var(--study-text, #fff) 42%, transparent) calc(var(--fill, -20%) + 20%)
   );
   -webkit-background-clip: text;
   background-clip: text;
@@ -5236,7 +5928,7 @@ html[data-study-theme] #study-mode-cluster {
   display: inline-block;
   white-space: pre;
   transform: translate3d(0, var(--lift, 0px), 0) scale(var(--scale, 0.95));
-  filter: drop-shadow(0 0 var(--glow, 0px) rgba(255, 255, 255, 0.85));
+  filter: drop-shadow(0 0 var(--glow, 0px) color-mix(in srgb, var(--study-text, #fff) 75%, transparent));
   will-change: transform;
 }
 .study-mode-lyric-line.is-dots {
@@ -5249,30 +5941,39 @@ html[data-study-theme] #study-mode-cluster {
   height: 0.42em;
   margin: 0 0.18em;
   border-radius: 50%;
-  background: rgba(255, 255, 255, var(--dot-opacity, 0.35));
+  background: var(--study-text, #fff);
+  opacity: var(--dot-opacity, 0.35);
   transform: scale(var(--scale, 0.75));
   vertical-align: middle;
 }
 .study-mode-lyrics-note,
 .study-mode-lyrics-credit {
   margin: 8px 0 0;
-  color: var(--study-muted, rgba(255, 255, 255, 0.75));
+  color: var(--study-muted, color-mix(in srgb, var(--study-text, #fff) 75%, transparent));
   font-size: 13px;
 }
 .study-mode-lyrics-note[hidden],
 .study-mode-lyrics-credit[hidden] {
   display: none;
 }
-#study-mode-widget .study-mode-lyrics-panel,
+#study-mode-widget .study-mode-lyrics-panel {
+  flex: 1 1 auto;
+  min-height: 96px;
+  max-height: none;
+  overflow: hidden;
+}
 #study-mode-widget .study-mode-lyric-scroll {
-  max-height: 200px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
 }
 #study-mode-widget .study-mode-lyric-line,
 #study-mode-widget .study-mode-lyric-line.is-active {
+  display: block;
   min-width: 0;
   min-height: 0;
   height: auto;
-  justify-content: flex-start;
   border-radius: 0;
   background-color: transparent;
   font-size: calc(20px * var(--study-timer-scale, 1));
@@ -5288,8 +5989,8 @@ html[data-study-theme] #study-mode-cluster {
 #study-mode-widget .study-mode-lyric-word {
   background-image: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0.92) var(--fill, -20%),
-    rgba(255, 255, 255, 0.42) calc(var(--fill, -20%) + 20%)
+    color-mix(in srgb, var(--study-text, #fff) 94%, transparent) var(--fill, -20%),
+    color-mix(in srgb, var(--study-text, #fff) 42%, transparent) calc(var(--fill, -20%) + 20%)
   );
   background-color: transparent;
   -webkit-background-clip: text;
@@ -5304,8 +6005,18 @@ html[data-study-theme] #study-mode-cluster {
   font-size: calc(28px * var(--study-timer-scale, 1));
 }
 @media (max-width: 760px) {
+  #study-mode-focus {
+    padding: 20px 16px;
+  }
+  #study-mode-focus .study-mode-stage {
+    width: 100%;
+  }
   #study-mode-focus.is-lyrics .study-mode-stage {
-    grid-template-columns: 1fr;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #study-mode-focus.is-glass .study-mode-timer-card {
+    padding: 22px 20px 18px;
   }
   .study-mode-lyric-scroll {
     max-height: 40vh;
@@ -5313,12 +6024,34 @@ html[data-study-theme] #study-mode-cluster {
 }
 @media (prefers-reduced-motion: reduce) {
   .study-mode-bg.is-moving .study-mode-bg-blob,
-  .study-mode-bg-art,
   .study-mode-lyric-line,
   .study-mode-lyric-word,
-  #study-mode-widget {
+  .study-mode-lyric-dot {
     animation: none;
+  }
+  .study-mode-bg-art {
     transition: none;
+  }
+  #study-mode-widget,
+  #study-mode-widget .study-mode-chip,
+  #study-mode-widget .study-mode-card,
+  #study-mode-focus,
+  .study-mode-seek-thumb {
+    transition: opacity 150ms ease, background-color 200ms ease, color 200ms ease;
+  }
+  #study-mode-cluster button,
+  #study-mode-cluster button.study-mode-secondary,
+  #study-mode-panel button,
+  #study-mode-panel .study-mode-primary,
+  #study-mode-widget button,
+  #study-mode-focus button {
+    transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease;
+  }
+  #study-mode-cluster button:active:not(:disabled),
+  #study-mode-panel button:active:not(:disabled),
+  #study-mode-widget button:active:not(:disabled),
+  #study-mode-focus button:active:not(:disabled) {
+    transform: none;
   }
 }
 `;

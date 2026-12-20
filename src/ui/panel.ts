@@ -12,6 +12,33 @@ import type { TimelapseStatus } from "../platform/timelapse.js";
 import type { CameraFailure } from "../timelapse/errors.js";
 import { downloadText } from "./download.js";
 
+/** Checkboxes that save on change. */
+const CHECK_FIELDS = [
+  "autoStartNext",
+  "volumeDipEnabled",
+  "desktopNotifications",
+  "chime",
+  "adaptiveColors",
+  "dynamicBackground",
+  "showLyrics",
+  "timelapseEnabled",
+  "timelapseOverlayTime",
+  "timelapseOverlayDate",
+  "timelapseOverlayBlocks",
+] as const;
+
+/** Selects that save on change. Timer size goes through setTimerSize instead. */
+const SELECT_FIELDS = ["backgroundStyle", "backgroundMotion", "timerPlacement", "floatingScope"] as const;
+
+const SELECT_PARSERS = {
+  backgroundStyle: parseBackgroundStyle,
+  backgroundMotion: parseBackgroundMotion,
+  timerPlacement: parseTimerPlacement,
+  floatingScope: parseFloatingScope,
+} as const;
+
+const RANGE_FIELDS = ["volumeDipRatio", "backgroundIntensity", "timerScale"] as const;
+
 export interface PanelController {
   open(): void;
   update(view: StudyView): void;
@@ -41,12 +68,15 @@ export function createPanel(deps: PanelDeps): PanelController {
   let weekSignature = "";
   let background: ReturnType<typeof mountDynamicBackground> | null = null;
   let backgroundHost: HTMLElement | null = null;
+  // True while a rendered panel may still own a live camera preview.
+  let wasConnected = false;
 
   const open = (): void => {
     if (!Spicetify?.PopupModal) {
       Spicetify?.showNotification?.("Study Mode is still loading.");
       return;
     }
+    if (wasConnected) deps.stopCameraPreview();
     root = renderPanel(deps.getView(), {
       ...deps,
       onSaved() {
@@ -56,6 +86,7 @@ export function createPanel(deps: PanelDeps): PanelController {
     weekSignature = "";
     syncBackground(root);
     Spicetify.PopupModal.display({ title: "Study Mode", content: root, isLarge: true });
+    wasConnected = true;
     void deps.loadPlaylists().then((playlists) => {
       if (!root?.isConnected) return;
       fillPlaylists(root, "focusPlaylistUri", playlists);
@@ -76,7 +107,14 @@ export function createPanel(deps: PanelDeps): PanelController {
   return {
     open,
     update(view) {
-      if (!root?.isConnected) return;
+      if (!root?.isConnected) {
+        if (wasConnected) {
+          wasConnected = false;
+          deps.stopCameraPreview();
+        }
+        return;
+      }
+      wasConnected = true;
       paintLive(root, view, deps);
       syncBackground(root);
       const signature = view.week.map((day) => `${day.date}:${day.focusMs}`).join("|");
@@ -109,11 +147,12 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
   stats.innerHTML = `
     <h2>This week</h2>
     <p><strong data-live="today"></strong> focused today · <strong data-live="streak"></strong> day streak · <span data-live="count"></span> saved</p>
-    <div class="study-mode-chart" data-chart role="img" aria-label="Focus time over the last 7 days"></div>
+    <div class="study-mode-chart" data-chart role="list" aria-label="Focus time over the last 7 days"></div>
     <div class="study-mode-exports">
       <button type="button" data-action="csv">Export CSV</button>
       <button type="button" data-action="json">Export JSON</button>
       <button type="button" data-action="clear">Clear history</button>
+      <span class="study-mode-confirm-row" data-confirm="clear" hidden><button type="button" class="study-mode-danger" data-action="confirm-clear">Confirm delete</button><button type="button" data-action="cancel-clear">Cancel</button></span>
     </div>
     <p class="study-mode-note">Stats stay in local storage on this device. Nothing is uploaded.</p>
   `;
@@ -122,89 +161,100 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
   const form = document.createElement("form");
   form.innerHTML = `
     <h2>Settings</h2>
-    <div class="study-mode-grid">
-      ${numberField("focusMinutes", "Focus minutes", 1, 180)}
-      ${numberField("shortBreakMinutes", "Break minutes", 1, 60)}
-      ${numberField("longBreakMinutes", "Long break minutes", 1, 120)}
-      ${numberField("cyclesBeforeLongBreak", "Focus blocks before a long break", 1, 12)}
-    </div>
-    ${playlistFields("focusPlaylistUri", "Focus playlist")}
-    ${playlistFields("breakPlaylistUri", "Break playlist")}
-    <label class="study-mode-check"><input data-field="autoStartNext" type="checkbox"> Auto-start the next block</label>
-    <label class="study-mode-check"><input data-field="volumeDipEnabled" type="checkbox"> Dip the volume when playlists switch</label>
-    <label>Dip level <span data-live="dip"></span>
-      <input data-field="volumeDipRatio" type="range" min="0.1" max="0.8" step="0.05">
-    </label>
-    <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
-    <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
-    <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
-    <label class="study-mode-check"><input data-field="dynamicBackground" type="checkbox"> Song-reactive background</label>
-    <label class="study-mode-check"><input data-field="showLyrics" type="checkbox"> Show lyrics on the focus screen and widget</label>
-    <label>Background strength <span data-live="bg-strength"></span>
-      <input data-field="backgroundIntensity" type="range" min="20" max="100" step="5" aria-label="Background strength">
-    </label>
-    <label>Background style
-      <select data-field="backgroundStyle">
-        <option value="glass">Glass (cover visible)</option>
-        <option value="blur">Blur</option>
-      </select>
-    </label>
-    <label>Background motion
-      <select data-field="backgroundMotion">
-        <option value="off">Still</option>
-        <option value="calm">Calm</option>
-        <option value="flow">Flow</option>
-      </select>
-    </label>
-    <label>Timer placement
-      <select data-field="timerPlacement">
-        <option value="floating">Floating widget</option>
-        <option value="player-bar">Player bar</option>
-      </select>
-    </label>
-    <label>Show floating widget
-      <select data-field="floatingScope">
-        <option value="lyrics">On the lyrics view</option>
-        <option value="window">Everywhere</option>
-      </select>
-    </label>
-    <label>Timer size
-      <select data-field="timerSizeMode">
-        <option value="compact">Compact</option>
-        <option value="normal">Normal</option>
-        <option value="large">Large</option>
-        <option value="custom">Custom</option>
-        <option value="fit">Fit to container</option>
-      </select>
-    </label>
-    <label>Custom scale <span data-live="scale"></span>
-      <input data-field="timerScale" type="range" min="0.7" max="2.4" step="0.05" aria-label="Timer scale">
-    </label>
-    <div class="study-mode-actions">
-      <button type="button" data-action="focus-screen">Open focus screen</button>
-    </div>
-    <h2>Timelapse</h2>
-    <p class="study-mode-note">Off unless you turn it on. Frames stay in memory on this computer and are never uploaded. The camera closes whenever a focus block is not running.</p>
-    <label class="study-mode-check"><input data-field="timelapseEnabled" type="checkbox"> Record a webcam timelapse during focus</label>
-    <div class="study-mode-grid">
-      ${numberField("timelapseIntervalSec", "Seconds between frames", 2, 120)}
-      ${numberField("timelapseFps", "Video frames per second", 1, 30)}
-      ${numberField("timelapseTargetSec", "Target length in seconds (0 keeps every frame)", 0, 180)}
-    </div>
-    <label class="study-mode-check"><input data-field="timelapseOverlayTime" type="checkbox"> Stamp focus time on each frame</label>
-    <label class="study-mode-check"><input data-field="timelapseOverlayDate" type="checkbox"> Stamp the date</label>
-    <label class="study-mode-check"><input data-field="timelapseOverlayBlocks" type="checkbox"> Stamp the block number</label>
-    <div class="study-mode-actions">
-      <button type="button" data-action="test-camera">Test camera</button>
-      <button type="button" data-action="stop-camera">Stop preview</button>
-      <button type="button" data-action="save-timelapse">Save timelapse</button>
-    </div>
-    <video data-camera-preview playsinline muted autoplay hidden></video>
-    <p class="study-mode-note" data-live="camera"></p>
+    <fieldset class="study-mode-group">
+      <legend class="study-mode-group-title">Durations &amp; Playlists</legend>
+      <div class="study-mode-grid">
+        ${numberField("focusMinutes", "Focus minutes", 1, 180)}
+        ${numberField("shortBreakMinutes", "Break minutes", 1, 60)}
+        ${numberField("longBreakMinutes", "Long break minutes", 1, 120)}
+        ${numberField("cyclesBeforeLongBreak", "Focus blocks before a long break", 1, 12)}
+      </div>
+      ${playlistFields("focusPlaylistUri", "Focus playlist")}
+      ${playlistFields("breakPlaylistUri", "Break playlist")}
+    </fieldset>
+    <fieldset class="study-mode-group">
+      <legend class="study-mode-group-title">Playback &amp; Alerts</legend>
+      <label class="study-mode-check"><input data-field="autoStartNext" type="checkbox"> Auto-start the next block</label>
+      <label class="study-mode-check"><input data-field="volumeDipEnabled" type="checkbox"> Dip the volume when playlists switch</label>
+      <label>Dip level <span data-live="dip"></span>
+        <input data-field="volumeDipRatio" type="range" min="0.1" max="0.8" step="0.05">
+      </label>
+      <label class="study-mode-check"><input data-field="desktopNotifications" type="checkbox"> Desktop notification at each block</label>
+      <label class="study-mode-check"><input data-field="chime" type="checkbox"> Play a short chime</label>
+    </fieldset>
+    <fieldset class="study-mode-group">
+      <legend class="study-mode-group-title">Appearance &amp; Placement</legend>
+      <label class="study-mode-check"><input data-field="adaptiveColors" type="checkbox"> Match colors to the current song</label>
+      <label class="study-mode-check"><input data-field="dynamicBackground" type="checkbox"> Song-reactive background</label>
+      <label class="study-mode-check"><input data-field="showLyrics" type="checkbox"> Show lyrics on the focus screen and widget</label>
+      <label>Background strength <span data-live="bg-strength"></span>
+        <input data-field="backgroundIntensity" type="range" min="20" max="100" step="5" aria-label="Background strength">
+      </label>
+      <label>Background style
+        <select data-field="backgroundStyle">
+          <option value="glass">Glass (cover visible)</option>
+          <option value="blur">Blur</option>
+        </select>
+      </label>
+      <label>Background motion
+        <select data-field="backgroundMotion">
+          <option value="off">Still</option>
+          <option value="calm">Calm</option>
+          <option value="flow">Flow</option>
+        </select>
+      </label>
+      <label>Timer placement
+        <select data-field="timerPlacement">
+          <option value="floating">Floating widget</option>
+          <option value="player-bar">Player bar</option>
+        </select>
+      </label>
+      <label>Show floating widget
+        <select data-field="floatingScope">
+          <option value="lyrics">On the lyrics view</option>
+          <option value="window">Everywhere</option>
+        </select>
+      </label>
+      <label>Timer size
+        <select data-field="timerSizeMode">
+          <option value="compact">Compact</option>
+          <option value="normal">Normal</option>
+          <option value="large">Large</option>
+          <option value="custom">Custom</option>
+          <option value="fit">Fit to container</option>
+        </select>
+      </label>
+      <label>Custom scale <span data-live="scale"></span>
+        <input data-field="timerScale" type="range" min="0.7" max="2.4" step="0.05" aria-label="Timer scale">
+      </label>
+      <div class="study-mode-actions">
+        <button type="button" data-action="focus-screen">Open focus screen</button>
+      </div>
+    </fieldset>
+    <fieldset class="study-mode-group">
+      <legend class="study-mode-group-title">Webcam Timelapse</legend>
+      <p class="study-mode-note">Off unless you turn it on. Frames stay in memory on this computer and are never uploaded. The camera closes whenever a focus block is not running.</p>
+      <label class="study-mode-check"><input data-field="timelapseEnabled" type="checkbox"> Record a webcam timelapse during focus</label>
+      <div class="study-mode-grid">
+        ${numberField("timelapseIntervalSec", "Seconds between frames", 2, 120)}
+        ${numberField("timelapseFps", "Video frames per second", 1, 30)}
+        ${numberField("timelapseTargetSec", "Target length in seconds (0 keeps every frame)", 0, 180)}
+      </div>
+      <label class="study-mode-check"><input data-field="timelapseOverlayTime" type="checkbox"> Stamp focus time on each frame</label>
+      <label class="study-mode-check"><input data-field="timelapseOverlayDate" type="checkbox"> Stamp the date</label>
+      <label class="study-mode-check"><input data-field="timelapseOverlayBlocks" type="checkbox"> Stamp the block number</label>
+      <div class="study-mode-actions">
+        <button type="button" data-action="test-camera">Test camera</button>
+        <button type="button" data-action="stop-camera" hidden>Stop preview</button>
+        <button type="button" data-action="save-timelapse">Save timelapse</button>
+      </div>
+      <video data-camera-preview playsinline muted autoplay hidden></video>
+      <p class="study-mode-note" data-live="camera" role="status" aria-live="polite"></p>
+    </fieldset>
     <div class="study-mode-actions">
       <button type="submit" class="study-mode-primary">Save settings</button>
     </div>
-    <p class="study-mode-error" data-live="error"></p>
+    <p class="study-mode-error" data-live="error" role="status" aria-live="polite"></p>
   `;
   root.append(form);
 
@@ -221,12 +271,59 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
   stats.querySelector("[data-action='json']")?.addEventListener("click", () => {
     downloadText("study-mode-sessions.json", deps.exportJson(), "application/json");
   });
-  stats.querySelector("[data-action='clear']")?.addEventListener("click", () => {
-    if (window.confirm("Delete all saved focus sessions on this device?")) deps.clearSessions();
+  const clearButton = stats.querySelector("[data-action='clear']");
+  const confirmRow = stats.querySelector("[data-confirm='clear']");
+  const confirmButton = stats.querySelector("[data-action='confirm-clear']");
+  const showClearConfirm = (confirming: boolean): void => {
+    if (!(clearButton instanceof HTMLElement) || !(confirmRow instanceof HTMLElement)) return;
+    clearButton.hidden = confirming;
+    confirmRow.hidden = !confirming;
+    if (confirming) {
+      if (confirmButton instanceof HTMLElement) confirmButton.focus();
+    } else {
+      clearButton.focus();
+    }
+  };
+  clearButton?.addEventListener("click", () => showClearConfirm(true));
+  stats.querySelector("[data-action='cancel-clear']")?.addEventListener("click", () => showClearConfirm(false));
+  confirmButton?.addEventListener("click", () => {
+    deps.clearSessions();
+    showClearConfirm(false);
   });
 
-  const ratio = form.querySelector("[data-field='volumeDipRatio']");
+  const syncDependencies = (): void => {
+    syncControlDependencies(root, deps.getView().settings, deps.timelapseStatus(), previewShowing(root));
+  };
+
+  // Each immediate control saves its own property only. Unsaved number and text edits stay untouched.
+  for (const name of CHECK_FIELDS) {
+    field(form, name)?.addEventListener("change", () => {
+      deps.save({ [name]: readChecked(root, name) });
+      syncDependencies();
+    });
+  }
+  for (const name of SELECT_FIELDS) {
+    field(form, name)?.addEventListener("change", () => {
+      deps.save({ [name]: SELECT_PARSERS[name](readValue(root, name)) });
+      syncDependencies();
+    });
+  }
+  const ratio = field(form, "volumeDipRatio");
   ratio?.addEventListener("input", () => paintDip(root));
+  ratio?.addEventListener("change", () => deps.save({ volumeDipRatio: readNumber(root, "volumeDipRatio") }));
+  const strength = field(form, "backgroundIntensity");
+  strength?.addEventListener("input", () => paintStrength(root));
+  strength?.addEventListener("change", () => deps.save({ backgroundIntensity: readNumber(root, "backgroundIntensity") }));
+
+  form.addEventListener("input", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement) || (target.type !== "number" && target.type !== "text")) return;
+    const status = root.querySelector("[data-live='error']");
+    if (status?.classList.contains("study-mode-saved")) {
+      status.textContent = "";
+      status.classList.remove("study-mode-saved");
+    }
+  });
 
   form.querySelector("[data-action='test-camera']")?.addEventListener("click", () => {
     const video = root.querySelector("[data-camera-preview]");
@@ -242,6 +339,7 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
       if (message) {
         message.textContent = result.ok ? "Live preview. Stop preview when you are done. This does not record." : `${result.error.title}. ${result.error.body}`;
       }
+      syncDependencies();
     });
   });
   form.querySelector("[data-action='stop-camera']")?.addEventListener("click", () => {
@@ -250,6 +348,9 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
     if (video instanceof HTMLVideoElement) video.hidden = true;
     const message = root.querySelector("[data-live='camera']");
     if (message) message.textContent = "Preview stopped. The camera is closed.";
+    syncDependencies();
+    const test = form.querySelector("[data-action='test-camera']");
+    if (test instanceof HTMLElement) test.focus();
   });
   form.querySelector("[data-action='save-timelapse']")?.addEventListener("click", () => {
     const message = root.querySelector("[data-live='camera']");
@@ -265,14 +366,11 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
   form.querySelector("[data-field='timerScale']")?.addEventListener("input", () => {
     deps.setTimerSize("custom", clampTimerScale(readNumber(root, "timerScale")));
   });
-  form.querySelector("[data-action='focus-screen']")?.addEventListener("click", () => deps.openFocus());
-  form.querySelector("[data-field='dynamicBackground']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-  form.querySelector("[data-field='backgroundMotion']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-  form.querySelector("[data-field='backgroundStyle']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-  form.querySelector("[data-field='showLyrics']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-  form.querySelector("[data-field='backgroundIntensity']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-  form.querySelector("[data-field='timerPlacement']")?.addEventListener("change", () => deps.save(collectPartial(root)));
-  form.querySelector("[data-field='floatingScope']")?.addEventListener("change", () => deps.save(collectPartial(root)));
+  form.querySelector("[data-action='focus-screen']")?.addEventListener("click", () => {
+    // The modal sits above the focus screen, so close it first.
+    Spicetify?.PopupModal?.hide?.();
+    deps.openFocus();
+  });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -297,9 +395,11 @@ function renderPanel(view: StudyView, deps: PanelDeps & { onSaved: () => void })
     const select = root.querySelector(`[data-field='${name}-select']`);
     select?.addEventListener("change", () => {
       const input = field(root, name);
-      if (select instanceof HTMLSelectElement && input instanceof HTMLInputElement && select.value) {
-        input.value = select.value;
-      }
+      // The placeholder is not a choice, so it must not wipe a pasted URI.
+      if (!(select instanceof HTMLSelectElement) || !(input instanceof HTMLInputElement) || !select.value) return;
+      input.value = select.value;
+      const uri = normalizePlaylistUri(select.value);
+      if (uri) deps.save({ [name]: uri });
     });
   }
 
@@ -316,66 +416,109 @@ function paintLive(root: HTMLElement, view: StudyView, deps: PanelDeps): void {
     naturalHeight: TIMER_NATURAL_SIZE.panel.height,
   });
   root.style.setProperty("--study-timer-scale", String(scale));
-  for (const name of ["timerPlacement", "floatingScope", "backgroundStyle", "backgroundMotion"] as const) {
-    const select = field(root, name);
-    if (select instanceof HTMLSelectElement && document.activeElement !== select) {
-      select.value = view.settings[name];
+  // Mirror saved settings into every immediate control, except the one being used right now.
+  for (const name of CHECK_FIELDS) {
+    const control = field(root, name);
+    if (control instanceof HTMLInputElement && document.activeElement !== control) {
+      control.checked = view.settings[name];
     }
   }
-  const sizeSelect = field(root, "timerSizeMode");
-  if (sizeSelect instanceof HTMLSelectElement && document.activeElement !== sizeSelect) {
-    sizeSelect.value = view.settings.timerSizeMode;
+  for (const name of [...SELECT_FIELDS, "timerSizeMode"] as const) {
+    const control = field(root, name);
+    if (control instanceof HTMLSelectElement && document.activeElement !== control) {
+      control.value = view.settings[name];
+    }
   }
-  const sizeSlider = field(root, "timerScale");
-  if (sizeSlider instanceof HTMLInputElement && document.activeElement !== sizeSlider) {
-    sizeSlider.value = String(view.settings.timerScale);
+  for (const name of RANGE_FIELDS) {
+    const control = field(root, name);
+    if (control instanceof HTMLInputElement && document.activeElement !== control) {
+      control.value = String(view.settings[name]);
+    }
   }
   setText(root, "scale", `${Math.round(view.settings.timerScale * 100)}%`);
-  const strength = field(root, "backgroundIntensity");
-  if (strength instanceof HTMLInputElement && document.activeElement !== strength) {
-    strength.value = String(view.settings.backgroundIntensity);
-  }
-  const motion = field(root, "backgroundMotion");
-  if (motion instanceof HTMLSelectElement && document.activeElement !== motion) {
-    motion.value = view.settings.backgroundMotion;
-  }
-  setText(root, "bg-strength", `${view.settings.backgroundIntensity}%`);
-  const lyricsToggle = field(root, "showLyrics");
-  if (lyricsToggle instanceof HTMLInputElement && document.activeElement !== lyricsToggle) {
-    lyricsToggle.checked = view.settings.showLyrics;
-  }
   setText(root, "phase", view.timer.phaseLabel);
   setText(root, "clock", view.timer.timeLabel);
   setText(root, "today", view.todayLabel);
   setText(root, "streak", String(view.streak));
   setText(root, "count", `${view.sessionCount} session${view.sessionCount === 1 ? "" : "s"}`);
   const toggle = root.querySelector("[data-action='toggle']");
-  if (toggle) toggle.textContent = view.timer.primaryLabel;
+  if (toggle && toggle.textContent !== view.timer.primaryLabel) toggle.textContent = view.timer.primaryLabel;
+  const skip = root.querySelector("[data-action='skip']");
+  if (skip instanceof HTMLButtonElement) skip.disabled = view.timer.status === "idle";
   const status = deps.timelapseStatus();
-  const camera = root.querySelector("[data-live='camera']");
-  const previewOpen = root.querySelector("[data-camera-preview]");
-  const showingPreview = previewOpen instanceof HTMLVideoElement && previewOpen.srcObject != null;
-  if (camera && !showingPreview) {
-    camera.textContent = status.error
-      ? `${status.error.title}. ${status.error.body}`
-      : timelapseStatusText({
-          enabled: view.settings.timelapseEnabled,
-          recording: status.recording,
-          frames: status.frames,
-          full: status.full,
-          ready: status.ready,
-          errorTitle: null,
-        });
+  const showingPreview = previewShowing(root);
+  if (!showingPreview) {
+    setText(
+      root,
+      "camera",
+      status.error
+        ? `${status.error.title}. ${status.error.body}`
+        : timelapseStatusText({
+            enabled: view.settings.timelapseEnabled,
+            recording: status.recording,
+            frames: status.frames,
+            full: status.full,
+            ready: status.ready,
+            errorTitle: null,
+          }),
+    );
   }
+  syncControlDependencies(root, view.settings, status, showingPreview);
   paintDip(root);
+  paintStrength(root);
+}
+
+function previewShowing(root: HTMLElement): boolean {
+  const video = root.querySelector("[data-camera-preview]");
+  return video instanceof HTMLVideoElement && video.srcObject != null;
+}
+
+/** Grey out controls whose parent setting is off, so the form shows what currently applies. */
+function syncControlDependencies(
+  root: HTMLElement,
+  settings: Settings,
+  status: TimelapseStatus,
+  showingPreview: boolean,
+): void {
+  setDisabled(root, "volumeDipRatio", !settings.volumeDipEnabled);
+  for (const name of ["backgroundIntensity", "backgroundStyle", "backgroundMotion"]) {
+    setDisabled(root, name, !settings.dynamicBackground);
+  }
+  setDisabled(root, "floatingScope", settings.timerPlacement === "player-bar");
+  for (const name of [
+    "timelapseIntervalSec",
+    "timelapseFps",
+    "timelapseTargetSec",
+    "timelapseOverlayTime",
+    "timelapseOverlayDate",
+    "timelapseOverlayBlocks",
+  ]) {
+    setDisabled(root, name, !settings.timelapseEnabled);
+  }
+  const stop = root.querySelector("[data-action='stop-camera']");
+  if (stop instanceof HTMLElement) stop.hidden = !showingPreview;
+  const save = root.querySelector("[data-action='save-timelapse']");
+  if (save instanceof HTMLButtonElement) save.disabled = !status.ready && status.frames < 2;
+}
+
+function setDisabled(root: ParentNode, name: string, disabled: boolean): void {
+  const control = field(root, name);
+  if (!(control instanceof HTMLInputElement) && !(control instanceof HTMLSelectElement)) return;
+  if (control.disabled !== disabled) control.disabled = disabled;
+  const label = control.closest("label");
+  if (!label) return;
+  if (disabled) label.dataset.disabled = "true";
+  else label.removeAttribute("data-disabled");
 }
 
 function paintDip(root: HTMLElement): void {
   const input = field(root, "volumeDipRatio");
-  const label = root.querySelector("[data-live='dip']");
-  if (input instanceof HTMLInputElement && label) {
-    label.textContent = `${Math.round(Number(input.value) * 100)}%`;
-  }
+  if (input instanceof HTMLInputElement) setText(root, "dip", `${Math.round(Number(input.value) * 100)}%`);
+}
+
+function paintStrength(root: HTMLElement): void {
+  const input = field(root, "backgroundIntensity");
+  if (input instanceof HTMLInputElement) setText(root, "bg-strength", `${input.value}%`);
 }
 
 function paintChart(host: HTMLElement, week: readonly DayBucket[]): void {
@@ -384,6 +527,11 @@ function paintChart(host: HTMLElement, week: readonly DayBucket[]): void {
   for (const day of week) {
     const column = document.createElement("div");
     column.className = "study-mode-col";
+    column.setAttribute("role", "listitem");
+    column.setAttribute("aria-label", `${day.label} (${day.date}): ${formatDuration(day.focusMs)}`);
+    const value = document.createElement("span");
+    value.className = "study-mode-bar-value";
+    value.textContent = day.focusMs > 0 ? formatDuration(day.focusMs) : "";
     const track = document.createElement("div");
     track.className = "study-mode-bar-track";
     const bar = document.createElement("div");
@@ -393,7 +541,7 @@ function paintChart(host: HTMLElement, week: readonly DayBucket[]): void {
     track.append(bar);
     const label = document.createElement("span");
     label.textContent = day.label;
-    column.append(track, label);
+    column.append(value, track, label);
     host.append(column);
   }
 }
@@ -428,6 +576,7 @@ function fillSettings(root: HTMLElement, settings: Settings): void {
   setValue(root, "floatingScope", settings.floatingScope);
   setValue(root, "timerScale", String(settings.timerScale));
   paintDip(root);
+  paintStrength(root);
 }
 
 function fillPlaylists(root: HTMLElement, name: string, playlists: readonly PlaylistRef[]): void {
@@ -453,11 +602,6 @@ function fillPlaylists(root: HTMLElement, name: string, playlists: readonly Play
     select.append(custom);
   }
   select.value = currentValue && Array.from(select.options).some((option) => option.value === currentValue) ? currentValue : "";
-}
-
-function collectPartial(root: HTMLElement): Partial<Settings> {
-  const collected = collectSettings(root);
-  return collected.ok ? collected.value : {};
 }
 
 function collectSettings(root: HTMLElement): { ok: true; value: Partial<Settings> } | { ok: false; message: string } {
@@ -533,7 +677,8 @@ function field(root: ParentNode, name: string): Element | null {
 
 function setText(root: ParentNode, name: string, text: string): void {
   const node = root.querySelector(`[data-live='${name}']`);
-  if (node) node.textContent = text;
+  // Skip identical writes so the live regions are not announced again on every tick.
+  if (node && node.textContent !== text) node.textContent = text;
 }
 
 function setValue(root: ParentNode, name: string, value: string): void {
@@ -552,9 +697,10 @@ function numberField(name: string, label: string, min: number, max: number): str
 
 function playlistFields(name: string, label: string): string {
   return `
-    <label>${label}
-      <select data-field="${name}-select"></select>
-      <input data-field="${name}" type="text" placeholder="spotify:playlist:… or https://open.spotify.com/playlist/…" spellcheck="false">
-    </label>
+    <div class="study-mode-field-group">
+      <label for="study-mode-${name}-select">${label}</label>
+      <select id="study-mode-${name}-select" data-field="${name}-select"></select>
+      <input data-field="${name}" type="text" aria-label="${label} URI or link" placeholder="spotify:playlist:… or https://open.spotify.com/playlist/…" spellcheck="false">
+    </div>
   `;
 }

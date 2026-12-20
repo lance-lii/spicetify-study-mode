@@ -46,6 +46,9 @@ export function mountNowPlaying(doc: Document, port: MusicPort): NowPlayingView 
   const repeat = iconButton(doc, "Repeat", ICONS.repeat, () => port.repeat());
   const like = iconButton(doc, "Save to Liked Songs", ICONS.heart, () => port.like());
   controls.append(shuffle, previous, play, next, repeat, like);
+  setIcon(play, "play", ICONS.play);
+  setIcon(repeat, "off", ICONS.repeat);
+  setIcon(like, "unliked", ICONS.heart);
 
   const times = doc.createElement("div");
   times.className = "study-mode-times";
@@ -58,14 +61,20 @@ export function mountNowPlaying(doc: Document, port: MusicPort): NowPlayingView 
   seek.setAttribute("aria-label", "Song position");
   seek.setAttribute("aria-valuemin", "0");
   const seekFill = doc.createElement("span");
-  seek.append(seekFill);
+  seekFill.className = "study-mode-seek-fill";
+  const seekThumb = doc.createElement("span");
+  seekThumb.className = "study-mode-seek-thumb";
+  seekThumb.setAttribute("aria-hidden", "true");
+  seekFill.style.transform = "scaleX(0)";
+  seekThumb.style.left = "0%";
+  seek.append(seekFill, seekThumb);
   times.append(elapsed, seek, total);
 
   const volumeRow = doc.createElement("label");
   volumeRow.className = "study-mode-volume";
   const volumeIcon = doc.createElement("span");
   volumeIcon.className = "study-mode-icon";
-  volumeIcon.innerHTML = ICONS.volume;
+  setIcon(volumeIcon, "volume", ICONS.volume);
   volumeIcon.setAttribute("aria-hidden", "true");
   const volume = doc.createElement("input");
   volume.type = "range";
@@ -83,7 +92,8 @@ export function mountNowPlaying(doc: Document, port: MusicPort): NowPlayingView 
 
   const paintSeek = (ratio: number, positionMs: number, durationMs: number): void => {
     const safe = Math.min(1, Math.max(0, ratio));
-    seekFill.style.width = `${Math.round(safe * 100)}%`;
+    seekFill.style.transform = `scaleX(${safe.toFixed(4)})`;
+    seekThumb.style.left = `${(safe * 100).toFixed(2)}%`;
     seek.setAttribute("aria-valuemax", String(Math.round(durationMs)));
     seek.setAttribute("aria-valuenow", String(Math.round(positionMs)));
     seek.setAttribute("aria-valuetext", `${formatTrackTime(positionMs)} of ${formatTrackTime(durationMs)}`);
@@ -103,19 +113,21 @@ export function mountNowPlaying(doc: Document, port: MusicPort): NowPlayingView 
       cover.removeAttribute("src");
       cover.hidden = true;
     }
-    play.innerHTML = state.playing ? ICONS.pause : ICONS.play;
+    // Rewriting innerHTML every tick replaces the <svg> under the pointer, and a click whose
+    // pointerdown target was detached never fires. Only swap the icon when it changes.
+    setIcon(play, state.playing ? "pause" : "play", state.playing ? ICONS.pause : ICONS.play);
     play.setAttribute("aria-label", state.playing ? "Pause music" : "Play music");
     play.title = state.playing ? "Pause music" : "Play music";
     setPressed(shuffle, state.shuffle, state.canShuffle);
     shuffle.setAttribute("aria-label", state.shuffle ? "Shuffle on" : "Shuffle off");
     setPressed(repeat, state.repeat !== "off", state.canRepeat);
-    repeat.innerHTML = state.repeat === "track" ? ICONS.repeatOne : ICONS.repeat;
+    setIcon(repeat, state.repeat, state.repeat === "track" ? ICONS.repeatOne : ICONS.repeat);
     repeat.setAttribute(
       "aria-label",
       state.repeat === "track" ? "Repeat track" : state.repeat === "context" ? "Repeat context" : "Repeat off",
     );
     setPressed(like, state.liked === true, state.canLike);
-    like.innerHTML = state.liked ? ICONS.heartFilled : ICONS.heart;
+    setIcon(like, state.liked ? "liked" : "unliked", state.liked ? ICONS.heartFilled : ICONS.heart);
     like.setAttribute("aria-label", state.liked ? "Remove from Liked Songs" : "Save to Liked Songs");
     setEnabled(previous, state.canSkip);
     setEnabled(play, true);
@@ -125,7 +137,8 @@ export function mountNowPlaying(doc: Document, port: MusicPort): NowPlayingView 
     if (!seeking) paintSeek(seekRatio(state.positionMs, state.durationMs), state.positionMs, state.durationMs);
     if (doc.activeElement !== volume) volume.value = String(state.volume);
     volume.disabled = !state.canVolume;
-    volumeIcon.innerHTML = state.volume <= 0.001 ? ICONS.volumeMuted : ICONS.volume;
+    const muted = state.volume <= 0.001;
+    setIcon(volumeIcon, muted ? "muted" : "volume", muted ? ICONS.volumeMuted : ICONS.volume);
   };
 
   const ratioFrom = (clientX: number): number => {
@@ -138,6 +151,7 @@ export function mountNowPlaying(doc: Document, port: MusicPort): NowPlayingView 
     event.preventDefault();
     event.stopPropagation();
     seeking = true;
+    seek.classList.toggle("is-seeking", seeking);
     seek.setPointerCapture(event.pointerId);
     const ratio = ratioFrom(event.clientX);
     paintSeek(ratio, positionFromRatio(ratio, snapshot.durationMs), snapshot.durationMs);
@@ -150,6 +164,7 @@ export function mountNowPlaying(doc: Document, port: MusicPort): NowPlayingView 
   const finishSeek = (event: PointerEvent): void => {
     if (!seeking || event.pointerId === undefined) return;
     seeking = false;
+    seek.classList.toggle("is-seeking", seeking);
     port.seek(positionFromRatio(ratioFrom(event.clientX), snapshot.durationMs));
   };
   seek.addEventListener("pointerup", finishSeek);
@@ -202,6 +217,12 @@ export function mountNowPlaying(doc: Document, port: MusicPort): NowPlayingView 
       root.remove();
     },
   };
+}
+
+function setIcon(target: HTMLElement, key: string, svg: string): void {
+  if (target.dataset.icon === key) return;
+  target.dataset.icon = key;
+  target.innerHTML = svg;
 }
 
 function setPressed(button: HTMLButtonElement, pressed: boolean, enabled: boolean): void {

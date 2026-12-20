@@ -71,6 +71,8 @@ export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): Tim
 
   const skip = iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
   const reset = iconButton(doc, "Reset the timer", ICONS.reset, handlers.onReset);
+  skip.classList.add("study-mode-secondary");
+  reset.classList.add("study-mode-secondary");
   const settings = iconButton(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen);
   const focus = iconButton(doc, "Open focus timer", ICONS.expand, handlers.onFocus);
   cluster.append(toggle, skip, reset, settings, focus);
@@ -80,6 +82,11 @@ export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): Tim
   let currentHost: HTMLElement | null = null;
 
   const place = (show: boolean): void => {
+    // Already in a live host: skip the selector scan and layout reads that every tick would repeat.
+    if (show && currentHost !== null && currentHost.isConnected && cluster.parentElement === currentHost) {
+      cluster.hidden = false;
+      return;
+    }
     const found = findPlayerBarHost(doc);
     const action = clusterPlacement({
       show,
@@ -152,6 +159,8 @@ export function mountTimerCluster(doc: Document, handlers: ClusterHandlers): Tim
       }
       toggle.setAttribute("aria-label", view.tooltip);
       toggle.title = view.tooltip;
+      skip.disabled = view.status === "idle";
+      reset.disabled = view.status === "idle";
     },
     destroy() {
       observer?.disconnect();

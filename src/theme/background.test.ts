@@ -159,4 +159,26 @@ describe("song background", () => {
     expect(glass.scrim).toBeGreaterThanOrEqual(0.12);
     expect(glass.blobOpacity).toBeLessThan(blur.blobOpacity);
   });
+
+  it("keeps enough glass scrim for text at every intensity", () => {
+    const lookAt = (intensity: number, style: "glass" | "blur") =>
+      backgroundLook({
+        enabled: true,
+        trackKey: "t",
+        colors,
+        musicPlaying: true,
+        reducedMotion: false,
+        visible: true,
+        motion: "calm",
+        intensity,
+        style,
+      });
+    expect(lookAt(20, "glass").scrim).toBe(0.28);
+    expect(lookAt(70, "glass").scrim).toBe(0.22);
+    expect(lookAt(100, "glass").scrim).toBe(0.18);
+    for (const intensity of [20, 45, 70, 100]) {
+      expect(lookAt(intensity, "glass").scrim).toBeGreaterThanOrEqual(0.18);
+      expect(lookAt(intensity, "glass").scrim).toBeLessThan(lookAt(intensity, "blur").scrim);
+    }
+  });
 });

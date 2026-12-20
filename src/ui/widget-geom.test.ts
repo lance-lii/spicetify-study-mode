@@ -75,6 +75,20 @@ describe("floating widget geometry", () => {
     expect(widgetSize(true, 1.5)).toEqual({ width: 450, height: 630 });
   });
 
+  it("gives the card more room while lyrics are open", () => {
+    expect(widgetSize(true, 1, true)).toEqual({ width: 320, height: 520 });
+    expect(widgetSize(true, 1.25, true)).toEqual({ width: 400, height: 650 });
+    expect(widgetSize(true, Number.NaN, true)).toEqual({ width: 320, height: 520 });
+  });
+
+  it("keeps the old sizes when lyrics are closed or the widget is collapsed", () => {
+    expect(widgetSize(true, 1.5)).toEqual({ width: 450, height: 630 });
+    expect(widgetSize(true, 1.5, false)).toEqual(widgetSize(true, 1.5));
+    expect(widgetSize(true, 1)).toEqual({ width: 300, height: 420 });
+    expect(widgetSize(false, 1, true)).toEqual({ width: 68, height: 68 });
+    expect(widgetSize(false, 1.5, true)).toEqual(widgetSize(false, 1.5));
+  });
+
   it("turns remaining time into a ring that starts full", () => {
     expect(blockProgress(25 * 60_000, 25 * 60_000)).toBe(0);
     expect(blockProgress(0, 25 * 60_000)).toBe(1);

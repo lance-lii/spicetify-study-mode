@@ -20,6 +20,8 @@ export interface FocusScreenHandlers {
   onLyrics: () => void;
 }
 
+const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers, music: MusicPort): FocusScreen {
   const screen = doc.createElement("div");
   screen.id = "study-mode-focus";
@@ -39,17 +41,23 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers, m
   const actions = doc.createElement("div");
   actions.className = "study-mode-actions";
 
-  const toggle = actionButton(doc, handlers.onToggle, "Start");
-  const skip = actionButton(doc, handlers.onSkip, "Skip");
-  const reset = actionButton(doc, handlers.onReset, "Reset");
-  const lyricsButton = actionButton(doc, handlers.onLyrics, "Lyrics");
+  const toggle = iconButton(doc, handlers.onToggle, ICONS.play, "Start");
+  toggle.dataset.icon = "start";
+  const skip = iconButton(doc, handlers.onSkip, ICONS.skip, "Skip");
+  const reset = iconButton(doc, handlers.onReset, ICONS.reset, "Reset");
+  const lyricsButton = iconButton(doc, handlers.onLyrics, ICONS.lyrics, "Lyrics");
   lyricsButton.setAttribute("aria-pressed", "false");
-  const fullscreen = actionButton(doc, () => void toggleDocumentFullscreen(screen), "Full screen");
+  const fullscreen = iconButton(doc, () => void toggleDocumentFullscreen(screen), ICONS.expand, "Full screen");
+  fullscreen.dataset.icon = "expand";
   fullscreen.setAttribute("aria-label", "Toggle document full screen");
   const exit = actionButton(doc, () => close(), "Exit");
   exit.setAttribute("aria-label", "Exit focus timer");
 
-  actions.append(toggle, skip, reset, lyricsButton, fullscreen, exit);
+  // Timer controls stay on the card. Screen controls sit in the top bar.
+  actions.append(toggle, skip, reset);
+  const top = doc.createElement("div");
+  top.className = "study-mode-focus-top";
+  top.append(lyricsButton, fullscreen, exit);
   const card = doc.createElement("div");
   card.className = "study-mode-timer-card";
   card.append(recording, phase, clock, actions);
@@ -61,21 +69,51 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers, m
   const stage = doc.createElement("div");
   stage.className = "study-mode-stage";
   stage.append(main, lyrics.element);
-  screen.append(stage);
+  screen.append(top, stage);
   doc.body.append(screen);
+  // Prepends itself, so the background stays the first child of the screen.
   const background = mountDynamicBackground(screen);
 
   let open = false;
   let previousFocus: HTMLElement | null = null;
 
   const onKey = (event: KeyboardEvent): void => {
-    if (!open || event.key !== "Escape") return;
-    event.preventDefault();
-    close();
+    if (!open) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    // Keep Tab inside the dialog while it covers the app.
+    const focusable = Array.from(screen.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+      (element) => element.closest("[hidden]") === null,
+    );
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first || !last) {
+      event.preventDefault();
+      return;
+    }
+    const active = doc.activeElement;
+    const outside = !screen.contains(active);
+    if (event.shiftKey && (active === first || outside)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (active === last || outside)) {
+      event.preventDefault();
+      first.focus();
+    }
   };
 
   const onFullscreenChange = (): void => {
-    fullscreen.textContent = doc.fullscreenElement === screen ? "Exit full screen" : "Full screen";
+    const isFullscreen = doc.fullscreenElement === screen;
+    const icon = isFullscreen ? "collapse" : "expand";
+    if (fullscreen.dataset.icon !== icon) {
+      fullscreen.dataset.icon = icon;
+      setIcon(fullscreen, ICONS[icon]);
+    }
+    setLabel(fullscreen, isFullscreen ? "Exit full screen" : "Full screen");
   };
 
   doc.addEventListener("keydown", onKey);
@@ -140,16 +178,14 @@ export function mountFocusScreen(doc: Document, handlers: FocusScreenHandlers, m
       screen.setAttribute("aria-label", isRecording ? "Focus timer, recording" : "Focus timer");
       phase.textContent = view.phaseLabel;
       clock.textContent = view.timeLabel;
-      toggle.textContent = view.primaryLabel;
       toggle.setAttribute("aria-label", view.tooltip);
-      const icon = view.primaryAction === "pause" ? ICONS.pause : ICONS.play;
+      // Swap the icon only when the action changes, so a render tick never rebuilds the button.
       if (toggle.dataset.icon !== view.primaryAction) {
         toggle.dataset.icon = view.primaryAction;
-        const mark = doc.createElement("span");
-        mark.className = "study-mode-icon";
-        mark.innerHTML = icon;
-        toggle.replaceChildren(mark, doc.createTextNode(` ${view.primaryLabel}`));
+        setIcon(toggle, view.primaryAction === "pause" ? ICONS.pause : ICONS.play);
       }
+      setLabel(toggle, view.primaryLabel);
+      skip.disabled = view.status === "idle";
     },
     isOpen: () => open,
     destroy() {
@@ -173,6 +209,28 @@ function actionButton(doc: Document, onClick: () => void, label: string): HTMLBu
     onClick();
   });
   return element;
+}
+
+function iconButton(doc: Document, onClick: () => void, icon: string, label: string): HTMLButtonElement {
+  const element = actionButton(doc, onClick, "");
+  const mark = doc.createElement("span");
+  mark.className = "study-mode-icon";
+  mark.innerHTML = icon;
+  const text = doc.createElement("span");
+  text.className = "study-mode-label";
+  text.textContent = label;
+  element.append(mark, text);
+  return element;
+}
+
+function setIcon(button: HTMLButtonElement, icon: string): void {
+  const mark = button.querySelector(".study-mode-icon");
+  if (mark) mark.innerHTML = icon;
+}
+
+function setLabel(button: HTMLButtonElement, label: string): void {
+  const text = button.querySelector(".study-mode-label");
+  if (text && text.textContent !== label) text.textContent = label;
 }
 
 async function toggleDocumentFullscreen(screen: HTMLElement): Promise<void> {

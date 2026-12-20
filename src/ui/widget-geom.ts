@@ -5,6 +5,8 @@ export const DRAG_THRESHOLD_PX = 4;
 
 export const COLLAPSED_NATURAL = 68;
 export const EXPANDED_NATURAL = { width: 300, height: 420 };
+/** The card is wider and taller while the lyrics panel is open. */
+export const EXPANDED_LYRICS_NATURAL = { width: 320, height: 520 };
 
 export interface Point {
   x: number;
@@ -43,15 +45,16 @@ export function clampUnit(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
-export function widgetSize(expanded: boolean, scale: number): Size {
+export function widgetSize(expanded: boolean, scale: number, lyricsOpen = false): Size {
   const safe = Number.isFinite(scale) ? scale : 1;
   if (!expanded) {
     const chip = Math.round(COLLAPSED_NATURAL * Math.min(1.25, Math.max(0.85, safe)));
     return { width: chip, height: chip };
   }
+  const natural = lyricsOpen ? EXPANDED_LYRICS_NATURAL : EXPANDED_NATURAL;
   return {
-    width: Math.round(EXPANDED_NATURAL.width * safe),
-    height: Math.round(EXPANDED_NATURAL.height * safe),
+    width: Math.round(natural.width * safe),
+    height: Math.round(natural.height * safe),
   };
 }
 
