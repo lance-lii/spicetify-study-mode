@@ -80,6 +80,11 @@ export function mountDynamicBackground(host: HTMLElement): DynamicBackground {
   return {
     update(input) {
       const look = backgroundLook(input);
+      const nextSignature = `${input.enabled}|${input.visible}|${input.trackKey}|${input.colors.join(",")}|${input.coverUrl ?? ""}|${look.style}|${look.animate}|${look.durationSec}|${look.scrim}|${look.artOpacity}|${look.blurPx}|${look.blobOpacity}|${look.crossfadeMs}`;
+      // Nothing the paint depends on changed, so an idle tick touches no styles.
+      if (nextSignature === signature) return;
+      signature = nextSignature;
+      root.dataset.signature = nextSignature;
       root.hidden = !input.enabled;
       root.classList.toggle("is-moving", look.animate);
       root.classList.toggle("is-glass", look.style === "glass");
@@ -94,8 +99,6 @@ export function mountDynamicBackground(host: HTMLElement): DynamicBackground {
       }, () => cover, (next) => {
         cover = next;
       });
-      signature = `${input.trackKey}|${input.colors.join(",")}|${input.coverUrl ?? ""}|${look.animate}|${look.scrim}`;
-      root.dataset.signature = signature;
     },
     destroy() {
       root.remove();

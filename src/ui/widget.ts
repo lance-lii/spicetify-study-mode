@@ -8,12 +8,14 @@ import { ICONS } from "./icons.js";
 import { shouldShowWidget, type FloatingScope, type TimerPlacement } from "./placement.js";
 import {
   anchorFromPoint,
+  COLLAPSED_NATURAL,
   dragPoint,
   EXPANDED_NATURAL,
   movedEnough,
   nudgePoint,
   pointFromAnchor,
   ringDashOffset,
+  WIDGET_MARGIN,
   widgetSize,
   type Point,
   type Size,
@@ -21,6 +23,48 @@ import {
 } from "./widget-geom.js";
 
 const RING_C = 2 * Math.PI * 15;
+
+const RESIZE_GRIP =
+  '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false">' +
+  '<path d="M11 1 1 11M11 5 5 11M11 9 9 11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>' +
+  "</svg>";
+
+/** Keeps the box inside the window, but never smaller than the collapsed chip. */
+function clampToViewport(size: Size, vp: { width: number; height: number }): Size {
+  return {
+    width: Math.min(size.width, Math.max(COLLAPSED_NATURAL, vp.width - WIDGET_MARGIN * 2)),
+    height: Math.min(size.height, Math.max(COLLAPSED_NATURAL, vp.height - WIDGET_MARGIN * 2)),
+  };
+}
+
+function scalePercent(scale: number): string {
+  return `${Math.round(scale * 100)}%`;
+}
+
+/** Synthetic or already-released pointers make capture calls throw; that must not break a drag. */
+function capturePointer(element: Element, pointerId: number): void {
+  try {
+    element.setPointerCapture?.(pointerId);
+  } catch {
+    // The pointer is not active. Window and widget listeners still see the events.
+  }
+}
+
+function releasePointer(element: Element, pointerId: number): void {
+  try {
+    if (element.hasPointerCapture?.(pointerId)) element.releasePointerCapture(pointerId);
+  } catch {
+    // Already released.
+  }
+}
+
+function afterTwoFrames(done: () => void): void {
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => requestAnimationFrame(done));
+    return;
+  }
+  setTimeout(done, 0);
+}
 
 export interface WidgetHandlers {
   onToggle: () => void;
@@ -70,6 +114,7 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
   chip.type = "button";
   chip.className = "study-mode-chip";
   chip.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight");
+  chip.setAttribute("aria-expanded", "false");
   const ring = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
   ring.setAttribute("viewBox", "0 0 36 36");
   ring.setAttribute("class", "study-mode-ring");
@@ -97,6 +142,7 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
   const phase = doc.createElement("span");
   phase.className = "study-mode-phase";
   const collapse = iconButton(doc, "Collapse to an icon", ICONS.collapse, () => handlers.onExpanded(false));
+  collapse.setAttribute("aria-expanded", "false");
   handle.append(phase, collapse);
 
   const clock = doc.createElement("p");
@@ -108,6 +154,7 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
   meter.setAttribute("aria-valuemax", "100");
   meter.setAttribute("aria-label", "Block progress");
   const meterFill = doc.createElement("span");
+  meterFill.style.transform = "scaleX(0)";
   meter.append(meterFill);
 
   const actions = doc.createElement("div");
@@ -121,10 +168,11 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
   recording.hidden = true;
   recording.textContent = "REC";
   toggle.append(toggleIcon, recording);
+  const skip = iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip);
   const lyricsButton = iconButton(doc, "Show lyrics", ICONS.lyrics, handlers.onLyrics);
   actions.append(
     toggle,
-    iconButton(doc, "Skip to the next block", ICONS.skip, handlers.onSkip),
+    skip,
     iconButton(doc, "Reset the timer", ICONS.reset, handlers.onReset),
     lyricsButton,
     iconButton(doc, "Study Mode settings and stats", ICONS.gear, handlers.onOpen),
@@ -158,6 +206,8 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
   resize.setAttribute("aria-valuemin", String(TIMER_SCALE_MIN));
   resize.setAttribute("aria-valuemax", String(TIMER_SCALE_MAX));
   resize.setAttribute("aria-valuenow", "1");
+  resize.setAttribute("aria-valuetext", scalePercent(1));
+  resize.innerHTML = RESIZE_GRIP;
 
   card.append(handle, clock, meter, actions, player.element, lyrics.element, quick, resize);
   widget.append(chip, card);
@@ -166,6 +216,9 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
   let expanded = false;
   let applied = 1;
   let dragging = false;
+  let resizing = false;
+  let lyricsActive = false;
+  let nudgeToken = 0;
   let suppressClick = false;
   let currentPoint: Point = { x: 12, y: 12 };
   let currentSize: Size = widgetSize(false, 1);
@@ -177,22 +230,53 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
     return { width: win?.innerWidth ?? doc.documentElement.clientWidth, height: win?.innerHeight ?? doc.documentElement.clientHeight };
   };
 
+  const lastBox = { x: Number.NaN, y: Number.NaN, width: Number.NaN, height: Number.NaN };
   const applyBox = (point: Point, size: Size): void => {
     currentPoint = point;
     currentSize = size;
-    widget.style.left = `${Math.round(point.x)}px`;
-    widget.style.top = `${Math.round(point.y)}px`;
+    const rx = Math.round(point.x);
+    const ry = Math.round(point.y);
+    if (rx === lastBox.x && ry === lastBox.y && size.width === lastBox.width && size.height === lastBox.height) return;
+    lastBox.x = rx;
+    lastBox.y = ry;
+    lastBox.width = size.width;
+    lastBox.height = size.height;
+    // Position on the compositor: left/top stay pinned and the translate carries the move.
+    widget.style.left = "0px";
+    widget.style.top = "0px";
+    widget.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
     widget.style.width = `${size.width}px`;
     widget.style.height = `${size.height}px`;
   };
+
+  /** Size changes grow out of the corner the widget is parked nearest to. */
+  let lastOrigin = "";
+  const applyOrigin = (): void => {
+    const origin = `${currentAnchor.y >= 0.5 ? "bottom" : "top"} ${currentAnchor.x >= 0.5 ? "right" : "left"}`;
+    if (origin === lastOrigin) return;
+    lastOrigin = origin;
+    widget.style.setProperty("--widget-origin", origin);
+  };
+  applyOrigin();
+
+  const applyScale = (scale: number): void => {
+    applied = scale;
+    widget.style.setProperty("--study-timer-scale", String(scale));
+    resize.setAttribute("aria-valuenow", String(scale));
+    resize.setAttribute("aria-valuetext", scalePercent(scale));
+  };
+
+  const boxFor = (vp: { width: number; height: number }): Size =>
+    clampToViewport(widgetSize(expanded, applied, lyricsActive), vp);
 
   const beginDrag = (event: PointerEvent, from: HTMLElement): void => {
     if (event.button !== 0) return;
     const target = event.target instanceof Element ? event.target : null;
     if (from !== chip && target?.closest("button, .study-mode-resize")) return;
+    if (resizing || dragState) return;
     dragging = true;
     dragState = { pointer: event.pointerId, origin: { ...currentPoint }, startX: event.clientX, startY: event.clientY, moved: false };
-    from.setPointerCapture(event.pointerId);
+    capturePointer(from, event.pointerId);
   };
 
   const moveDrag = (event: PointerEvent): void => {
@@ -217,6 +301,7 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
       suppressClick = false;
     }, 0);
     currentAnchor = anchorFromPoint(currentPoint, viewOf(), currentSize);
+    applyOrigin();
     handlers.onMove(currentAnchor);
   };
 
@@ -246,29 +331,59 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
     const next = nudgePoint(currentPoint, event.key, viewOf(), currentSize, event.shiftKey);
     if (!next) return;
     event.preventDefault();
+    // A keyboard nudge lands at once; the class turns the position transition off for it.
+    widget.classList.add("is-nudging");
+    nudgeToken += 1;
+    const token = nudgeToken;
     applyBox(next, currentSize);
     currentAnchor = anchorFromPoint(next, viewOf(), currentSize);
+    applyOrigin();
     handlers.onMove(currentAnchor);
+    afterTwoFrames(() => {
+      if (token === nudgeToken) widget.classList.remove("is-nudging");
+    });
   });
 
   resize.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
+    if (resizing || dragging) return;
     event.preventDefault();
     event.stopPropagation();
+    // update() runs on every timer tick. While this is set it leaves the scale and the box
+    // alone, so a tick cannot snap the card back to the saved size in the middle of a drag.
+    resizing = true;
+    widget.classList.add("is-dragging");
+    const pointerId = event.pointerId;
+    capturePointer(resize, pointerId);
     const startX = event.clientX;
     const startScale = applied;
-    const move = (pointer: PointerEvent): void => {
-      applied = scaleFromDrag({ startScale, deltaX: pointer.clientX - startX });
-      widget.style.setProperty("--study-timer-scale", String(applied));
-      resize.setAttribute("aria-valuenow", String(applied));
+    const paint = (scale: number): void => {
+      applyScale(scale);
+      const vp = viewOf();
+      const nextSize = boxFor(vp);
+      applyBox(pointFromAnchor(currentAnchor, vp, nextSize), nextSize);
     };
-    const up = (pointer: PointerEvent): void => {
-      handlers.onResize(scaleFromDrag({ startScale, deltaX: pointer.clientX - startX }));
+    const move = (pointer: PointerEvent): void => {
+      if (pointer.pointerId !== pointerId) return;
+      paint(scaleFromDrag({ startScale, deltaX: pointer.clientX - startX }));
+    };
+    const finish = (pointer: PointerEvent, commit: boolean): void => {
+      if (pointer.pointerId !== pointerId) return;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      releasePointer(resize, pointerId);
+      resizing = false;
+      widget.classList.remove("is-dragging");
+      // A cancelled gesture saves nothing, so put the card back where the drag started.
+      paint(commit ? scaleFromDrag({ startScale, deltaX: pointer.clientX - startX }) : startScale);
+      if (commit) handlers.onResize(applied);
     };
+    const up = (pointer: PointerEvent): void => finish(pointer, true);
+    const cancel = (pointer: PointerEvent): void => finish(pointer, false);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
   });
   resize.addEventListener("keydown", (event) => {
     const step = event.shiftKey ? 0.1 : 0.05;
@@ -276,14 +391,17 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
     if (event.key === "ArrowRight" || event.key === "ArrowUp") next = clampTimerScale(applied + step);
     if (event.key === "ArrowLeft" || event.key === "ArrowDown") next = clampTimerScale(applied - step);
     if (event.key === "Home") next = 1;
+    if (event.key === "End") next = TIMER_SCALE_MAX;
     if (next == null) return;
     event.preventDefault();
     handlers.onResize(next);
   });
 
   const onResizeWindow = (): void => {
-    if (dragging) return;
-    applyBox(pointFromAnchor(currentAnchor, viewOf(), currentSize), currentSize);
+    if (dragging || resizing) return;
+    const vp = viewOf();
+    const size = boxFor(vp);
+    applyBox(pointFromAnchor(currentAnchor, vp, size), size);
   };
   doc.defaultView?.addEventListener("resize", onResizeWindow);
 
@@ -296,6 +414,7 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
       player.update(show && frame.expanded);
       const lyricFeed = frame.lyrics;
       const lyricsOn = show && frame.expanded && lyricFeed?.show === true;
+      lyricsActive = lyricsOn;
       widget.classList.toggle("is-lyrics", lyricsOn);
       lyricsButton.setAttribute("aria-pressed", lyricFeed?.show === true ? "true" : "false");
       lyricsButton.setAttribute("aria-label", lyricFeed?.show === true ? "Hide lyrics" : "Show lyrics");
@@ -311,34 +430,41 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
       });
       widget.hidden = !show;
       widget.dataset.expanded = frame.expanded ? "true" : "false";
-      widget.setAttribute("aria-expanded", frame.expanded ? "true" : "false");
+      chip.setAttribute("aria-expanded", frame.expanded ? "true" : "false");
+      collapse.setAttribute("aria-expanded", frame.expanded ? "true" : "false");
       chip.hidden = frame.expanded;
       card.hidden = !frame.expanded;
       const vp = viewOf();
-      applied = resolveTimerScale({
-        mode: frame.mode,
-        customScale: frame.scale,
-        containerWidth: Math.max(320, vp.width * 0.42),
-        containerHeight: Math.max(240, vp.height * 0.42),
-        naturalWidth: EXPANDED_NATURAL.width,
-        naturalHeight: EXPANDED_NATURAL.height,
-      });
-      const size = widgetSize(frame.expanded, applied);
-      widget.style.setProperty("--study-timer-scale", String(applied));
-      resize.setAttribute("aria-valuenow", String(applied));
-      if (!dragging) {
+      // A resize drag owns the scale until the pointer lifts; the frame still carries the old one.
+      if (!resizing) {
+        applyScale(
+          resolveTimerScale({
+            mode: frame.mode,
+            customScale: frame.scale,
+            containerWidth: Math.max(320, vp.width * 0.42),
+            containerHeight: Math.max(240, vp.height * 0.42),
+            naturalWidth: EXPANDED_NATURAL.width,
+            naturalHeight: EXPANDED_NATURAL.height,
+          }),
+        );
+      }
+      if (!dragging && !resizing) {
+        const size = clampToViewport(widgetSize(frame.expanded, applied, lyricsOn), vp);
         currentAnchor = frame.anchor;
+        applyOrigin();
         applyBox(pointFromAnchor(frame.anchor, vp, size), size);
       }
       const elapsed = Number.isFinite(frame.progress) ? Math.min(1, Math.max(0, frame.progress)) : 0;
       value.style.strokeDasharray = String(RING_C);
       value.style.strokeDashoffset = String(ringDashOffset(elapsed, RING_C));
       chipTime.textContent = frame.view.timeLabel;
+      // h:mm:ss needs a smaller face to stay inside the ring.
+      chipTime.classList.toggle("is-long", frame.view.timeLabel.length >= 7);
       chip.setAttribute("aria-label", `Expand Study Mode. ${frame.view.tooltip}. Arrow keys move this icon.`);
       clock.textContent = frame.view.timeLabel;
       phase.textContent = frame.view.phaseLabel;
       meter.setAttribute("aria-valuenow", String(Math.round(elapsed * 100)));
-      meterFill.style.width = `${Math.round(elapsed * 100)}%`;
+      meterFill.style.transform = `scaleX(${elapsed.toFixed(4)})`;
       const isRecording = frame.recording;
       chipRec.hidden = !isRecording;
       recording.hidden = !isRecording;
@@ -349,6 +475,7 @@ export function mountStudyWidget(doc: Document, handlers: WidgetHandlers, music:
       }
       toggle.setAttribute("aria-label", frame.view.tooltip);
       toggle.title = frame.view.tooltip;
+      skip.disabled = frame.view.status === "idle";
       for (const choice of Array.from(quick.querySelectorAll("button"))) {
         choice.setAttribute("aria-pressed", choice.dataset.size === frame.mode ? "true" : "false");
       }

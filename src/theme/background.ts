@@ -19,7 +19,7 @@ export interface BackgroundLook {
   animate: boolean;
   /** Animation period. Zero means the blobs stay still. */
   durationSec: number;
-  /** How much of the palette color covers the art, 0.55–0.8. */
+  /** How much of the palette color covers the art: 0.58–0.76 for blur, 0.18–0.28 for glass. */
   scrim: number;
   artOpacity: number;
   blurPx: number;
@@ -99,7 +99,7 @@ export function backgroundLook(input: {
     animate,
     durationSec,
     scrim: glass
-      ? Math.round((0.24 - amount * 0.1) * 100) / 100
+      ? Math.round((0.3 - amount * 0.12) * 100) / 100
       : Math.round((0.8 - amount * 0.22) * 100) / 100,
     artOpacity: input.enabled
       ? Math.round((glass ? 0.9 + amount * 0.08 : 0.22 + amount * 0.48) * 100) / 100

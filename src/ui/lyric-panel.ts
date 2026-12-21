@@ -95,6 +95,16 @@ export function mountLyricPanel(doc: Document, onSeek: (positionMs: number) => v
     measuredFor = -2;
   };
 
+  // The card resizes (drag handle, lyrics toggle, window) without the lines changing, which
+  // moves every row. Re-measure so the scroll anchor follows the new layout.
+  const resizeObserver =
+    typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => {
+          if (rows.length > 0) measure();
+        })
+      : null;
+  resizeObserver?.observe(scroller);
+
   const rebuild = (state: LyricFeed): void => {
     scroller.replaceChildren();
     const staged = stageLines(state.page);
@@ -240,6 +250,7 @@ export function mountLyricPanel(doc: Document, onSeek: (positionMs: number) => v
     },
     destroy() {
       stop();
+      resizeObserver?.disconnect();
       root.remove();
     },
   };

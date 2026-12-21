@@ -256,12 +256,17 @@ export function createController(deps: ControllerDeps): StudyController {
       finishIfDue();
     },
     updateSettings(input: unknown): Settings {
+      const prevActiveUri = state.phase === "focus" ? settings.focusPlaylistUri : settings.breakPlaylistUri;
       settings = sanitizeSettings({ ...settings, ...(input && typeof input === "object" ? input : {}) });
       config = toTimerConfig(settings);
       state = withConfig(state, config);
       saveSettings(deps.store, settings);
       persistTimer();
-      if (state.status === "running" || state.status === "paused") {
+      const nextActiveUri = state.phase === "focus" ? settings.focusPlaylistUri : settings.breakPlaylistUri;
+      // Only a change to the playlist that is playing now needs playback. Widget
+      // moves, resizes, and lyric toggles save here too, and a paused timer must
+      // stay silent: start() applies playback when the listener resumes.
+      if (state.status === "running" && prevActiveUri !== nextActiveUri) {
         enqueue(() => applyPlayback(state.phase));
       }
       return settings;

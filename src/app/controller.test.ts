@@ -7,6 +7,7 @@ import { STORAGE_KEYS } from "../storage/persistence.js";
 
 const focus = "spotify:playlist:37i9dQZF1DWWQRwui0ExPn";
 const breakUri = "spotify:playlist:37i9dQZF1DX4sWSpwq3LiO";
+const otherFocus = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M";
 
 function harness(options?: {
   now?: number;
@@ -192,6 +193,73 @@ describe("study controller", () => {
     await env.controller.settle();
     expect(env.plays).toHaveLength(playsBefore);
     expect(env.resumes).toBe(1);
+  });
+
+  it("stays silent while paused when the widget or the playlist changes", async () => {
+    const env = harness();
+    arm(env);
+    env.controller.start();
+    await env.controller.settle();
+    env.controller.pause();
+    await env.controller.settle();
+    expect(env.plays.map((play) => play.uri)).toEqual([focus]);
+
+    env.controller.updateSettings({ widgetExpanded: true, widgetX: 0.3, timerScale: 1.2, showLyrics: true });
+    env.controller.updateSettings({ focusPlaylistUri: otherFocus });
+    await env.controller.settle();
+    expect(env.controller.getState().status).toBe("paused");
+    expect(env.resumes).toBe(0);
+    expect(env.plays.map((play) => play.uri)).toEqual([focus]);
+
+    env.controller.start();
+    await env.controller.settle();
+    expect(env.plays.map((play) => play.uri)).toEqual([focus, otherFocus]);
+    expect(env.resumes).toBe(0);
+  });
+
+  it("leaves playback alone when only the widget changes while running", async () => {
+    const env = harness();
+    arm(env);
+    env.controller.start();
+    await env.controller.settle();
+    const noticesBefore = env.notices.length;
+
+    env.controller.updateSettings({ widgetX: 0.5, showLyrics: true });
+    await env.controller.settle();
+    expect(env.plays.map((play) => play.uri)).toEqual([focus]);
+    expect(env.resumes).toBe(0);
+    expect(env.notices).toHaveLength(noticesBefore);
+  });
+
+  it("does not repeat the missing playlist notice when only the widget changes", async () => {
+    const env = harness();
+    env.controller.start();
+    await env.controller.settle();
+    expect(env.notices).toHaveLength(1);
+    expect(env.resumes).toBe(1);
+
+    env.controller.updateSettings({ widgetX: 0.5, showLyrics: true });
+    await env.controller.settle();
+    expect(env.plays).toEqual([]);
+    expect(env.resumes).toBe(1);
+    expect(env.notices).toHaveLength(1);
+  });
+
+  it("switches to a new playlist for the running phase and ignores the other phase", async () => {
+    const env = harness();
+    arm(env);
+    env.controller.start();
+    await env.controller.settle();
+
+    env.controller.updateSettings({ breakPlaylistUri: otherFocus });
+    await env.controller.settle();
+    expect(env.plays.map((play) => play.uri)).toEqual([focus]);
+    expect(env.resumes).toBe(0);
+
+    env.controller.updateSettings({ focusPlaylistUri: otherFocus });
+    await env.controller.settle();
+    expect(env.plays.map((play) => play.uri)).toEqual([focus, otherFocus]);
+    expect(env.controller.getState().status).toBe("running");
   });
 
   it("asks for a playlist and still runs the timer when none is set", async () => {
